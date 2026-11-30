@@ -58,6 +58,48 @@ const NFSU2 = (() => {
   const MAX_TUNE_BYTE = 200;
   const SETUP_NAMES = ['Circuit', 'Drag', 'Drift', 'Street X', 'URL'];
 
+  /* A setup is the game's 41 tuning bytes. The first 23 are one-byte scalars,
+     the last 18 are two 9-point curves. The layout matches the one
+     nfsu2perflab.com reads from the same career record (its dyno loader maps
+     the bytes through FUN_005b4780); 100 is the stock/neutral byte and 200 the
+     highest value the game's own writer emits. */
+  const TUNE_GROUPS = [
+    { key: 'suspension', label: 'suspension' },
+    { key: 'drivetrain', label: 'drivetrain' },
+    { key: 'nitrous', label: 'nitrous' },
+    { key: 'tires-brakes', label: 'tires & brakes' },
+    { key: 'aero', label: 'aerodynamics' },
+  ];
+  const TUNE_FIELDS = [
+    { index: 0, key: 'front-springs', label: 'front springs', group: 'suspension' },
+    { index: 1, key: 'front-shocks', label: 'front shocks', group: 'suspension' },
+    { index: 2, key: 'front-sway', label: 'front sway bar', group: 'suspension' },
+    { index: 3, key: 'front-ride', label: 'front ride height', group: 'suspension' },
+    { index: 4, key: 'rear-springs', label: 'rear springs', group: 'suspension' },
+    { index: 5, key: 'rear-shocks', label: 'rear shocks', group: 'suspension' },
+    { index: 6, key: 'rear-sway', label: 'rear sway bar', group: 'suspension' },
+    { index: 7, key: 'rear-ride', label: 'rear ride height', group: 'suspension' },
+    { index: 8, key: 'steering', label: 'steering ratio', group: 'suspension' },
+    { index: 9, key: 'final-drive', label: 'final drive', group: 'drivetrain' },
+    { index: 10, key: 'gear-1', label: '1st gear', group: 'drivetrain' },
+    { index: 11, key: 'gear-2', label: '2nd gear', group: 'drivetrain' },
+    { index: 12, key: 'gear-3', label: '3rd gear', group: 'drivetrain' },
+    { index: 13, key: 'gear-4', label: '4th gear', group: 'drivetrain' },
+    { index: 14, key: 'gear-5', label: '5th gear', group: 'drivetrain' },
+    { index: 15, key: 'gear-6', label: '6th gear', group: 'drivetrain' },
+    { index: 16, key: 'nitrous-duration', label: 'nitrous duration', group: 'nitrous' },
+    { index: 17, key: 'nitrous-flow', label: 'nitrous flow', group: 'nitrous' },
+    { index: 18, key: 'brake-bias', label: 'brake bias', group: 'tires-brakes' },
+    { index: 19, key: 'front-grip', label: 'front tire grip', group: 'tires-brakes' },
+    { index: 20, key: 'rear-grip', label: 'rear tire grip', group: 'tires-brakes' },
+    { index: 21, key: 'front-downforce', label: 'front downforce', group: 'aero' },
+    { index: 22, key: 'rear-downforce', label: 'rear downforce', group: 'aero' },
+  ];
+  const TUNE_CURVES = [
+    { key: 'ecu', label: 'ECU curve', offset: ECU_OFF },
+    { key: 'turbo', label: 'turbo curve', offset: TURBO_OFF },
+  ];
+
   /* A car record is the same 2,034-byte shape in both files: the career save
      holds five at 0x5870, GARAGE.DAT holds one per slot from 32 + n*2034, eight
      bytes into each record. Everything below works from a payload base, so the
@@ -78,6 +120,7 @@ const NFSU2 = (() => {
         name: SETUP_NAMES[s],
         ecu: Array.from(bytes.subarray(off + ECU_OFF, off + ECU_OFF + CURVE_POINTS)),
         turbo: Array.from(bytes.subarray(off + TURBO_OFF, off + TURBO_OFF + CURVE_POINTS)),
+        bytes: Array.from(bytes.subarray(off, off + SETUP_SIZE)),
       });
     }
     const v = viewOf(bytes);
@@ -88,6 +131,22 @@ const NFSU2 = (() => {
       uniques,
       block: bytes.slice(base + TUNING_OFF, base + TUNING_OFF + SETUP_COUNT * SETUP_SIZE),
     };
+  }
+
+  /** The raw 41 bytes of one event setup, or null when the record is outside the file. */
+  function readSetupAt(bytes, base, index) {
+    if (!(index >= 0 && index < SETUP_COUNT)) throw new SaveError('setup index must be 0..4');
+    if (base + SLOT_STRIDE > bytes.length) return null;
+    const off = base + TUNING_OFF + index * SETUP_SIZE;
+    return bytes.slice(off, off + SETUP_SIZE);
+  }
+
+  /** Writes one event setup without touching the other four or the 23 scalars. */
+  function writeSetupAt(bytes, base, index, setup) {
+    if (!(index >= 0 && index < SETUP_COUNT)) throw new SaveError('setup index must be 0..4');
+    if (!setup || setup.length !== SETUP_SIZE) throw new SaveError(`setup must be ${SETUP_SIZE} bytes`);
+    if (base + SLOT_STRIDE > bytes.length) throw new SaveError('car record is outside this file');
+    bytes.set(setup, base + TUNING_OFF + index * SETUP_SIZE);
   }
 
   function writeTuneAt(bytes, base, block) {
@@ -820,7 +879,9 @@ const NFSU2 = (() => {
     MAGIC, PROFILE_SIZE, MAX_MONEY, NAME_MAX, STAGE_NAMES,
     GARAGE_FIRST_SLOT, GARAGE_RECORD,
     SETUP_NAMES, SETUP_SIZE, SETUP_COUNT, NEUTRAL_BYTE, MAX_TUNE_BYTE,
-    careerBase, garageBase, readTuneAt, writeTuneAt, fillCurvesAt, fillRampAt,
+    TUNE_GROUPS, TUNE_FIELDS, TUNE_CURVES, CURVE_POINTS,
+    careerBase, garageBase, readTuneAt, writeTuneAt, readSetupAt, writeSetupAt,
+    fillCurvesAt, fillRampAt,
     setUniquesAt, writeUniquesAt, readDetailAt,
     swapRecords, slotHandle, retargetGarageHandles,
     readPerformanceAt, maxPerformanceAt, PERF_PLAN, PERF_PERF_IDS,

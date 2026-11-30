@@ -80,7 +80,20 @@ async function main() {
   const tune0 = scratch.slotTune(1);
   assert.equal(tune0.setups.length, N.SETUP_COUNT);
   assert.equal(tune0.block.length, N.SETUP_COUNT * N.SETUP_SIZE);
+  assert.equal(N.TUNE_FIELDS.length, 23);
+  assert.equal(N.TUNE_CURVES.length, 2);
+  assert.ok(tune0.setups.every((s) => s.bytes.length === N.SETUP_SIZE));
+  ok('tuning layout: 5 setups x 41 bytes, 23 named scalars + ECU/turbo curves');
   const blockBefore = tune0.block.slice();
+  // one setup can be written without disturbing the other four
+  const oneScratch = new N.CareerSave(bytes.slice());
+  const oneSetup = Uint8Array.from(oneScratch.slotTune(1).setups[0].bytes);
+  oneSetup[0] = 123;
+  N.writeSetupAt(oneScratch.bytes, N.careerBase(1), 0, oneSetup);
+  const oneAfter = oneScratch.slotTune(1);
+  assert.equal(oneAfter.setups[0].bytes[0], 123);
+  assert.deepEqual(oneAfter.setups[1].bytes, tune0.setups[1].bytes);
+  ok('writeSetupAt moves only the selected event setup');
   scratch.fillCurves(1, N.MAX_TUNE_BYTE);
   scratch.setUniques(1, true);
   scratch.fixChecksums();

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
 
     <title>nfsu2save · visitor@elmaleek:~$</title>
-    <meta name="description" content="Edit NFSU2 career save money in the browser. Reads the save file itself or an nfsu2-web backup zip." />
+    <meta name="description" content="Edit NFSU2 career save money, driver, stage and every car's 41-byte tuning setups in the browser. Reads the save file itself or an nfsu2-web backup zip." />
 
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
@@ -23,8 +23,7 @@
       <nav class="nav">
         <div class="nav__links">
           <a href="#" class="is-active" id="nav-editor">~/editor</a>
-          <a href="https://nfsu2mod.xyz/" target="_blank" rel="noreferrer">~/game</a>
-          <a href="#" id="nav-help">?help</a>
+          <a href="#" id="nav-tuning">~/tuning</a>
         </div>
       </nav>
 
@@ -33,9 +32,10 @@
           <p class="head__line"><span class="prompt">visitor@elmaleek:~$</span> nfsu2save --interactive</p>
           <h1 class="head__title">Underground 2 save editor</h1>
           <p class="head__sub">
-            Drop one career save or a whole backup zip, edit money, driver name and career stage, and the
-            container checksums are rewritten the way the game expects. Everything runs inside this tab —
-            no upload, no server, no save ever leaves the machine.
+            Drop one career save or a whole backup zip, edit money, driver name and career stage in the editor,
+            then open tuning to read and rewrite every car's five 41-byte dyno setups. The container checksums are
+            rewritten the way the game expects. Everything runs inside this tab — no upload, no server, no save
+            ever leaves the machine.
           </p>
         </header>
 
@@ -45,8 +45,6 @@
           <span class="drop__hint" id="drop-hint">or click to browse · save file / nfsu2-web backup</span>
           <input type="file" id="file" accept=".zip,application/zip" hidden />
         </div>
-
-        <div class="log" id="log" role="log" aria-live="polite"></div>
 
         <section class="box" id="report" hidden>
           <div class="box__head">
@@ -130,6 +128,14 @@
             </div>
           </div>
         </section>
+
+        <section class="box" id="tuning" hidden>
+          <div class="box__head">
+            <span class="box__title">tuning</span>
+            <span class="box__meta">5 events · 41 bytes each · 100 = stock</span>
+          </div>
+          <div class="box__body" id="tuning-body"></div>
+        </section>
       </main>
 
       <footer class="footer">
@@ -148,6 +154,8 @@
         </div>
       </footer>
     </div>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
 
     <script src="core.js"></script>
     <script src="app.js"></script>

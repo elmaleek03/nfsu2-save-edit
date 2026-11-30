@@ -1,14 +1,14 @@
 # nfsu2save — browser editor
 
 Terminal-styled single page for NFSU2 career saves. Type a file in, get it back
-with new money. No framework, no build step, no dependencies, no upload: three
-files plus a test harness.
+with new money or new tuning. No framework, no build step, no dependencies, no
+upload: three files plus a test harness.
 
 ```
 index.html   window + editor markup
 styles.css   Catppuccin Mocha, same windowized terminal as elmaleek.me
 core.js      format code — career profile, N2GA garage, zip read/rebuild (DOM-free)
-app.js       terminal log + wiring
+app.js       UI wiring — ~/editor and ~/tuning tabs
 test/        node harness for core.js
 ```
 
@@ -22,7 +22,9 @@ Open `index.html` (double-click is enough) and drop either:
   nfsu2.xyz.
 
 It prints the container, checksums, driver, stage, money, garage slots and —
-for a backup — whether `GARAGE.DAT` still pairs with the profile. Then:
+for a backup — whether `GARAGE.DAT` still pairs with the profile. The top row
+has two tabs: `~/editor` for money, driver and stage, and `~/tuning` for every
+car's five event setups. Then:
 
 | field | offset | notes |
 | --- | --- | --- |
@@ -54,8 +56,8 @@ rather than a guess.
 Click a car for its read-only detail line: what was spent on it (`+0x6BE`), how
 many of the 170 visual-part hashes are set, how many of the 68 installed-item
 bytes, how many of the 9 outrun uniques, how many of the 5 dyno setups, and its
-`CAREER_SLOT_n` handle. None of that is written, ever — only money, driver and
-stage are editable so far.
+`CAREER_SLOT_n` handle. Those summary numbers are read-only; the actual tuning
+writes live in `~/tuning`.
 
 **Rearranging.** Each car row has an `arrange` line: pick any other slot and
 `swap`. The two 2,034-byte records trade their 2,026-byte payloads while each
@@ -91,28 +93,44 @@ The 56 bits land in seven `ff` bytes, with the ninth (visual) byte untouched.
 This is a car-record write like tuning, so career edits re-link the garage
 fingerprint on download and garage edits just carry the modified file.
 
-## Tuning (dyno + uniques)
+## Tuning
 
-Each car carries five 41-byte dyno setups at `+0x354` — Circuit, Drag, Drift,
-Street X, URL. A setup holds a 9-point ECU curve at `+0x17` and a 9-point turbo
-curve at `+0x20`. `100` (0x64) is neutral; `200` (0xC8) is the highest value the
-game still uses. The buttons only ever touch those 18 curve bytes per setup —
-the other 23 bytes are separate scalars and stay byte-identical (a regression
-test asserts exactly that on a save whose scalars are not neutral).
+`~/tuning` reads the same car records the report lists. Pick any car in use
+(career slot 1-5 or `GARAGE.DAT` slot 6-25), then pick one of the five event
+setups — Circuit, Drag, Drift, Street X, URL. Each setup is 41 raw bytes at
+`+0x354 + event*41`:
 
-- `[max]` — all 9 ECU and 9 turbo points = 200, written from the highest-RPM
-  point backwards so the top of the curve is maxed first.
-- `[ramp]` — neutral at the lowest RPM rising to 200 at the highest:
-  `100 113 125 138 150 163 175 188 200`.
-- `[stock]` — the same points back to 100.
+| bytes | control |
+| --- | --- |
+| 0-8 | front/rear springs, shocks, sway bars, ride heights, steering ratio |
+| 9-15 | final drive and 1st-6th gear |
+| 16-17 | nitrous duration and flow |
+| 18-20 | brake bias, front/rear tire grip |
+| 21-22 | front/rear downforce |
+| 23-31 | 9-point ECU curve |
+| 32-40 | 9-point turbo curve |
 
-The nine outrun-unique dwords at `+0x2E8` are the "gold" upgrades; `[all]` writes
-1 to each, `[none]` clears them.
+That layout and the `0..200` range come from the way
+[nfsu2perflab.com](https://nfsu2perflab.com/) reads the same career record: its
+dyno loader maps each byte through the game's tuning-load function, with `100`
+(0x64) as stock/neutral and `200` (0xC8) as the highest value the game's own
+writer emits. This editor keeps the bytes raw, so every control is a direct
+slider plus an exact number box; there is no clamping, normalisation or hidden
+unit conversion.
 
-`[save as preset]` stores a car's whole 205-byte tuning block plus its nine
-uniques in this browser (`localStorage`), and every other car gets an
-`apply preset` list — that is how you move a tuned/glitched setup from one car
-(or from another save) onto yours. Presets never leave the machine.
+The raw 41-byte line above the controls is the exact data read from the save.
+`[stock setup]` writes 100 to all 41 bytes of the selected event, `[max curve]`
+and `[ramp curve]` only move the 18 curve bytes, `[copy to all events]` copies
+the selected setup into all five events, and `[all events stock]` resets every
+setup. The nine outrun-unique dwords at `+0x2E8` are the "gold" upgrades;
+`[all]` writes 1 to each, `[none]` clears them. The `[max parts]` button installs
+the top member of every performance family and sets all 56 purchase bits, as
+described above.
+
+`[save]` stores a car's whole 205-byte tuning block plus its nine uniques in
+this browser (`localStorage`), and the `apply preset` list restores it onto any
+other car — that is how you move a tuned/glitched setup from one car (or from
+another save) onto yours. Presets never leave the machine.
 
 **Car writes and the garage fingerprint.** GARAGE.DAT fingerprints career bytes
 `[36, 39266)`, which covers all five career car records — so any tuning write
@@ -143,12 +161,12 @@ not contain `\ / : * ? " < > |` or control characters.
 `tune`/`gold` rows appear. Those records live in `GARAGE.DAT` itself, at
 `32 + n*2034` with the payload 8 bytes in, so the writes need no fingerprint
 work: the career save is left byte-identical and the rebuilt archive simply
-carries the edited `GARAGE.DAT` (logged as `GARAGE.DAT written`, then
+carries the edited `GARAGE.DAT` (reported as `GARAGE.DAT written`, then
 `N B differ in GARAGE.DAT`).
 
 
 Editing money touches neither the car records (`0x5868-0x8022`) nor the
-fingerprinted range, and the log says so on every edit: `cars untouched ·
+fingerprinted range, and the status says so on every edit: `cars untouched ·
 garage still paired`. If a future field ever did reach the cars, that line turns
 red.
 

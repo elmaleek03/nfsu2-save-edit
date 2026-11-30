@@ -29,6 +29,9 @@ const state = {
   save: null,      // working copy
   showEmpty: false, // reveal empty car slots in the report
   detailSlot: null, // slot number whose per-car detail is open
+  view: 'editor',   // 'editor' | 'tuning'
+  tuneCar: null,    // slot number selected in the tuning tab
+  tuneEvent: 0,     // 0..4, Circuit..URL
   tunes: {},        // named tuning presets kept in this browser
 };
 
@@ -41,7 +44,6 @@ try {
 }
 
 const el = {
-  log: document.getElementById('log'),
   drop: document.getElementById('drop'),
   file: document.getElementById('file'),
   editor: document.getElementById('editor'),
@@ -60,7 +62,8 @@ const el = {
   presets: document.getElementById('presets'),
   dropText: document.getElementById('drop-text'),
   dropHint: document.getElementById('drop-hint'),
-  navHelp: document.getElementById('nav-help'),
+  navEditor: document.getElementById('nav-editor'),
+  navTuning: document.getElementById('nav-tuning'),
   report: document.getElementById('report'),
   reportTitle: document.getElementById('report-title'),
   reportMeta: document.getElementById('report-meta'),
@@ -68,15 +71,24 @@ const el = {
   carsHead: document.getElementById('cars-head'),
   carsBody: document.getElementById('cars-body'),
   clearRoam: document.getElementById('clear-roam'),
+  tuning: document.getElementById('tuning'),
+  tuningBody: document.getElementById('tuning-body'),
+  toasts: document.getElementById('toasts'),
 };
 
-/* ---------- logging ---------- */
+/* ---------- notifications ---------- */
+/* The terminal log is gone; short-lived toasts carry the same messages without
+   taking over the page. Errors stay a little longer than routine notes. */
 function say(text = '', cls = '') {
+  if (!text) return null;
   const line = document.createElement('p');
-  line.className = `log__line ${cls}`.trim();
+  line.className = `toast ${cls}`.trim();
   line.textContent = text;
-  el.log.appendChild(line);
-  el.log.scrollTop = el.log.scrollHeight;
+  el.toasts.appendChild(line);
+  while (el.toasts.children.length > 5) el.toasts.firstElementChild.remove();
+  const ttl = cls === 'err' ? 9000 : 4500;
+  setTimeout(() => line.classList.add('is-out'), ttl - 300);
+  setTimeout(() => line.remove(), ttl);
   return line;
 }
 
@@ -163,7 +175,21 @@ async function loadZip(file) {
 
 function chooseCandidate(candidates) {
   return new Promise((resolve) => {
-    say('several profiles in this backup — pick one', 'out');
+    const overlay = document.createElement('div');
+    overlay.className = 'modal';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+
+    const card = document.createElement('div');
+    card.className = 'modal__card';
+
+    const title = document.createElement('p');
+    title.className = 'modal__title';
+    title.textContent = 'several profiles in this backup — pick one';
+
+    const row = document.createElement('div');
+    row.className = 'modal__row';
+
     const select = document.createElement('select');
     select.className = 'pick';
     for (const e of candidates) {
@@ -172,21 +198,38 @@ function chooseCandidate(candidates) {
       opt.textContent = e.name;
       select.appendChild(opt);
     }
-    const go = document.createElement('button');
-    go.className = 'btn btn--primary pick__go';
-    go.textContent = 'open';
 
-    const row = document.createElement('p');
-    row.className = 'log__line';
-    row.append(select, go);
-    el.log.appendChild(row);
-    el.log.scrollTop = el.log.scrollHeight;
+    const open = document.createElement('button');
+    open.className = 'btn btn--primary';
+    open.textContent = 'open';
 
-    go.addEventListener('click', () => {
-      const chosen = candidates.find((e) => e.name === select.value) || null;
-      row.remove();
-      resolve(chosen);
+    const cancel = document.createElement('button');
+    cancel.className = 'btn';
+    cancel.textContent = 'cancel';
+
+    row.append(select, open, cancel);
+    card.append(title, row);
+    overlay.appendChild(card);
+
+    const close = (value) => {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve(value);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') close(null);
+      if (e.key === 'Enter' && document.activeElement === select) open.click();
+    };
+
+    open.addEventListener('click', () => {
+      close(candidates.find((e) => e.name === select.value) || null);
     });
+    cancel.addEventListener('click', () => close(null));
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
+    document.addEventListener('keydown', onKey);
+
+    document.body.appendChild(overlay);
+    select.focus();
   });
 }
 
@@ -413,101 +456,7 @@ function groupRow(label) {
   return tr;
 }
 
-/* Dyno curves (5 setups x 9-point ECU/turbo), the 9 unique upgrades, and the
-   buttons that write them. Everything here is a car-record edit. */
-function tuneRow(slot) {
-  const tune = carTune(slot.index);
-  if (!tune) return null;
-
-  const ecu = tune.setups.flatMap((s) => s.ecu);
-  const turbo = tune.setups.flatMap((s) => s.turbo);
-  const uniques = tune.uniques.filter(Boolean).length;
-  const tuned = ecu.some((v) => v !== N.NEUTRAL_BYTE) || turbo.some((v) => v !== N.NEUTRAL_BYTE);
-
-  const tr = document.createElement('tr');
-  tr.className = 'cardetail';
-  tr.dataset.slot = String(slot.index);
-  const td = document.createElement('td');
-  td.colSpan = 5;
-
-  const line = (...nodes) => {
-    const div = document.createElement('div');
-    div.className = 'cardetail__line';
-    div.append(...nodes);
-    return div;
-  };
-  const label = (text) => {
-    const s = document.createElement('span');
-    s.className = 'k';
-    s.textContent = text;
-    return s;
-  };
-  const value = (text, cls = 'v') => {
-    const s = document.createElement('span');
-    s.className = cls;
-    s.textContent = text;
-    return s;
-  };
-  const button = (act, text, title) => {
-    const b = document.createElement('button');
-    b.className = 'btn';
-    b.dataset.act = act;
-    b.dataset.slot = String(slot.index);
-    b.textContent = text;
-    if (title) b.title = title;
-    return b;
-  };
-
-  td.append(line(
-    label('dyno'),
-    value(`ecu ${Math.min(...ecu)}-${Math.max(...ecu)} · turbo ${Math.min(...turbo)}-${Math.max(...turbo)}`
-      + (tuned ? '' : ' · stock')),
-    ' ',
-    button('tune-max', 'max', 'all 9 ECU + 9 turbo points of the 5 setups = 200, highest rpm first; scalars untouched'),
-    button('tune-ramp', 'ramp', 'ECU/turbo rise from 100 at the lowest rpm to 200 at the highest'),
-    button('tune-stock', 'stock', 'all 9 ECU + 9 turbo points back to 100 (neutral)'),
-    button('tune-save', 'save as preset'),
-  ));
-
-  const select = document.createElement('select');
-  select.className = 'pick';
-  select.dataset.act = 'tune-apply';
-  select.dataset.slot = String(slot.index);
-  const names = Object.keys(state.tunes);
-  const none = document.createElement('option');
-  none.value = '';
-  none.textContent = names.length ? 'apply preset…' : 'no presets yet';
-  select.appendChild(none);
-  for (const name of names) {
-    const opt = document.createElement('option');
-    opt.value = name;
-    opt.textContent = name;
-    select.appendChild(opt);
-  }
-  select.disabled = names.length === 0;
-
-  td.append(line(
-    label('gold'),
-    value(`uniques ${uniques}/9`),
-    ' ',
-    button('uniques-on', 'all'),
-    button('uniques-off', 'none'),
-    select,
-  ));
-
-  const perf = carPerformance(slot.index);
-  if (perf) {
-    td.append(line(
-      label('parts'),
-      value(`${perf.set}/${perf.total} set · ${perf.bought}/${perf.buyable} bought`),
-      ' ',
-      button('parts-max', 'max parts', 'install the top member of every performance family and mark all 56 IDs as bought; aero stays as is'),
-    ));
-  }
-
-  tr.appendChild(td);
-  return tr;
-}
+/* Dyno curves, uniques and performance parts now live in the ~/tuning tab. */
 
 function toggleRow(label, expandable) {
   const tr = document.createElement('tr');
@@ -542,9 +491,10 @@ function renderReport() {
   const save = state.save;
   if (!save) {
     el.report.hidden = true;
+    if (state.view === 'tuning') renderTuning();
     return;
   }
-  el.report.hidden = false;
+  el.report.hidden = state.view !== 'editor';
 
   const isZip = state.kind === 'zip';
   const rename = pendingRename();
@@ -605,8 +555,6 @@ function renderReport() {
       if (state.detailSlot === slot.index) {
         const detail = detailRow(slot);
         if (detail) body.push(detail);
-        const tune = tuneRow(slot);
-        if (tune) body.push(tune);
         const arrange = arrangeRow(slot);
         if (arrange) body.push(arrange);
       }
@@ -634,20 +582,43 @@ function renderReport() {
 }
 
 /* ---------- editor ---------- */
-function showEditor(on) {
-  el.editor.hidden = !on;
+function updateDrop() {
+  const on = !!state.save;
   el.drop.classList.toggle('is-compact', on);
   el.dropText.textContent = on
     ? 'drop another profile or backup .zip'
     : 'drop a career profile or a backup .zip here';
   el.dropHint.hidden = on;
-  if (!on) return;
-  const save = state.save;
-  el.money.value = String(save.money);
-  el.name.value = save.name;
-  el.stage.value = String(save.stage);
-  for (const input of [el.money, el.name, el.stage]) input.classList.remove('is-dirty');
-  updateStatus();
+}
+
+/* The nav links switch whole panels; the drop zone stays available so a save
+   can be loaded from either tab. */
+function applyView() {
+  updateDrop();
+  const ready = !!state.save;
+  el.report.hidden = !(ready && state.view === 'editor');
+  el.editor.hidden = !(ready && state.view === 'editor');
+  el.tuning.hidden = state.view !== 'tuning';
+  el.navEditor.classList.toggle('is-active', state.view === 'editor');
+  el.navTuning.classList.toggle('is-active', state.view === 'tuning');
+  if (state.view === 'tuning') renderTuning();
+}
+
+function setView(view) {
+  state.view = view === 'tuning' ? 'tuning' : 'editor';
+  applyView();
+}
+
+function showEditor(on) {
+  if (on) {
+    const save = state.save;
+    el.money.value = String(save.money);
+    el.name.value = save.name;
+    el.stage.value = String(save.stage);
+    for (const input of [el.money, el.name, el.stage]) input.classList.remove('is-dirty');
+    updateStatus();
+  }
+  applyView();
 }
 
 function updateStatus() {
@@ -690,6 +661,8 @@ function resetState() {
   state.save = null;
   state.showEmpty = false;
   state.detailSlot = null;
+  state.tuneCar = null;
+  state.tuneEvent = 0;
 }
 
 function commit(label, apply, opts = {}) {
@@ -725,6 +698,7 @@ function commit(label, apply, opts = {}) {
     if (total) say(`  ${total} B differ from the file you loaded`, 'dim');
     renderReport();
     updateStatus();
+    if (opts.rerenderTuning !== false && state.view === 'tuning') renderTuning();
     return true;
   } catch (err) {
     say(`error: ${err.message}`, 'err');
@@ -780,7 +754,7 @@ function swapCars(from, to) {
   });
 }
 
-/* ---------- tuning actions ---------- */
+/* ---------- tuning ---------- */
 function bytesToHex(bytes) {
   let out = '';
   for (const b of bytes) out += b.toString(16).padStart(2, '0');
@@ -793,10 +767,226 @@ function hexToBytes(hex) {
   return out;
 }
 
+function tuneNode(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function tuneButton(act, text, title) {
+  const button = tuneNode('button', 'btn', text);
+  button.type = 'button';
+  button.dataset.tuneAct = act;
+  if (title) button.title = title;
+  return button;
+}
+
+/* One named byte in a 41-byte setup: slider + exact number entry. */
+function tuneControl(index, label, value) {
+  const wrap = tuneNode('label', 'tune-field');
+  const name = tuneNode('span', 'tune-field__name', label);
+  name.title = label;
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.min = '0';
+  range.max = String(N.MAX_TUNE_BYTE);
+  range.step = '1';
+  range.value = String(value);
+  range.className = 'tune-range';
+  range.dataset.tuneIndex = String(index);
+  range.setAttribute('aria-label', label);
+  const number = document.createElement('input');
+  number.type = 'number';
+  number.min = '0';
+  number.max = String(N.MAX_TUNE_BYTE);
+  number.step = '1';
+  number.value = String(value);
+  number.className = 'tune-num';
+  number.dataset.tuneIndex = String(index);
+  number.setAttribute('aria-label', `${label} byte`);
+  wrap.append(name, range, number);
+  return wrap;
+}
+
+function tuningSlots() {
+  return allSlots().filter((slot) => slot.used);
+}
+
+function renderTuning() {
+  const body = el.tuningBody;
+  body.replaceChildren();
+
+  if (!state.save) {
+    const empty = tuneNode('div', 'tune-empty');
+    empty.append(
+      tuneNode('p', '', 'drop a save above, or load one in ~/editor, to read its tuning data'),
+      tuneButton('go-editor', 'open editor'),
+    );
+    body.appendChild(empty);
+    return;
+  }
+
+  const slots = tuningSlots();
+  if (!slots.length) {
+    body.appendChild(tuneNode('p', 'tune-empty', 'this save has no cars in use'));
+    return;
+  }
+  if (!state.tuneCar || !slots.some((slot) => slot.index === state.tuneCar)) {
+    state.tuneCar = slots[0].index;
+  }
+  if (!(state.tuneEvent >= 0 && state.tuneEvent < N.SETUP_COUNT)) state.tuneEvent = 0;
+
+  const slot = slots.find((s) => s.index === state.tuneCar);
+  const tune = carTune(slot.index);
+  if (!tune) {
+    body.appendChild(tuneNode('p', 'tune-empty', `slot ${slot.index} has no readable car record`));
+    return;
+  }
+
+  const setup = tune.setups[state.tuneEvent];
+  const bytes = setup.bytes;
+  const target = carTarget(slot.index);
+  const where = isGarageSlot(slot.index) ? 'GARAGE.DAT' : 'career save';
+  const handle = target ? N.slotHandle(target.bytes, target.base) : 0;
+
+  const toolbar = tuneNode('div', 'tune-toolbar');
+  toolbar.appendChild(tuneNode('span', 'tune-toolbar__key', 'car'));
+  const carSelect = document.createElement('select');
+  carSelect.className = 'pick';
+  carSelect.id = 'tune-car';
+  carSelect.setAttribute('aria-label', 'car to tune');
+  for (const optionSlot of slots) {
+    const option = document.createElement('option');
+    option.value = String(optionSlot.index);
+    option.textContent = `${optionSlot.index} · ${N.carLabel(optionSlot.carType) || 'unknown'}`;
+    carSelect.appendChild(option);
+  }
+  carSelect.value = String(slot.index);
+  toolbar.appendChild(carSelect);
+  toolbar.appendChild(tuneNode(
+    'span',
+    'tune-info',
+    `slot ${slot.index} · ${where} · handle ${N.hex(handle, 8)}`,
+  ));
+  body.appendChild(toolbar);
+
+  const tabs = tuneNode('div', 'tune-tabs');
+  tabs.setAttribute('role', 'tablist');
+  N.SETUP_NAMES.forEach((name, index) => {
+    const tab = tuneNode('button', `tune-tab${index === state.tuneEvent ? ' is-active' : ''}`, name);
+    tab.type = 'button';
+    tab.dataset.tuneEvent = String(index);
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', index === state.tuneEvent ? 'true' : 'false');
+    tabs.appendChild(tab);
+  });
+  body.appendChild(tabs);
+
+  const info = tuneNode(
+    'div',
+    'tune-info',
+    `setup ${state.tuneEvent + 1}/${N.SETUP_COUNT} · ${N.SETUP_SIZE} bytes · 100 = stock · 0..${N.MAX_TUNE_BYTE}`,
+  );
+  body.appendChild(info);
+
+  const raw = tuneNode(
+    'div',
+    'tune-raw',
+    `raw ${bytes.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`,
+  );
+  raw.id = 'tune-raw';
+  raw.title = `car record +0x354 + ${state.tuneEvent} * ${N.SETUP_SIZE}`;
+  body.appendChild(raw);
+
+  const groups = tuneNode('div', 'tune-groups');
+  for (const group of N.TUNE_GROUPS) {
+    const fields = N.TUNE_FIELDS.filter((field) => field.group === group.key);
+    if (!fields.length) continue;
+    groups.appendChild(tuneNode('div', 'tune-group-title', group.label));
+    const grid = tuneNode('div', 'tune-grid');
+    for (const field of fields) {
+      grid.appendChild(tuneControl(field.index, field.label, bytes[field.index]));
+    }
+    groups.appendChild(grid);
+  }
+
+  for (const curve of N.TUNE_CURVES) {
+    groups.appendChild(tuneNode('div', 'tune-group-title', `${curve.label} · ${N.CURVE_POINTS} points`));
+    const grid = tuneNode('div', 'tune-grid tune-grid--curve');
+    for (let i = 0; i < N.CURVE_POINTS; i++) {
+      grid.appendChild(tuneControl(curve.offset + i, `point ${i + 1}`, bytes[curve.offset + i]));
+    }
+    groups.appendChild(grid);
+  }
+  body.appendChild(groups);
+
+  const actions = tuneNode('div', 'tune-actions');
+  actions.append(
+    tuneButton('event-stock', 'stock setup', 'all 41 bytes of this event to 100'),
+    tuneButton('event-max', 'max curve', 'ECU and turbo points of this event to 200'),
+    tuneButton('event-ramp', 'ramp curve', 'ECU and turbo rise from 100 to 200 across the 9 points'),
+    tuneButton('event-copy-all', 'copy to all events', "write this event's 41 bytes into all five setups"),
+    tuneButton('all-stock', 'all events stock', 'set all five 41-byte setups to 100'),
+    tuneButton('download-file', 'download', 'save the edited profile or backup zip'),
+  );
+  body.appendChild(actions);
+
+  const uniques = tune.uniques.filter(Boolean).length;
+  const goldRow = tuneNode('div', 'tune-row');
+  goldRow.append(
+    tuneNode('span', 'tune-row__key', 'gold'),
+    tuneNode('span', 'tune-row__value', `uniques ${uniques}/9`),
+    tuneButton('uniques-on', 'all'),
+    tuneButton('uniques-off', 'none'),
+  );
+  body.appendChild(goldRow);
+
+  const presetRow = tuneNode('div', 'tune-row');
+  presetRow.appendChild(tuneNode('span', 'tune-row__key', 'preset'));
+  presetRow.appendChild(tuneButton('tune-save', 'save'));
+  const presetSelect = document.createElement('select');
+  presetSelect.className = 'pick';
+  presetSelect.id = 'tune-preset';
+  const names = Object.keys(state.tunes);
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = names.length ? 'apply preset…' : 'no presets yet';
+  presetSelect.appendChild(none);
+  for (const name of names) {
+    const option = document.createElement('option');
+    option.value = name;
+    option.textContent = name;
+    presetSelect.appendChild(option);
+  }
+  presetSelect.disabled = names.length === 0;
+  presetRow.appendChild(presetSelect);
+  body.appendChild(presetRow);
+
+  const perf = carPerformance(slot.index);
+  if (perf) {
+    const partsRow = tuneNode('div', 'tune-row');
+    partsRow.append(
+      tuneNode('span', 'tune-row__key', 'parts'),
+      tuneNode('span', 'tune-row__value', `${perf.set}/${perf.total} set · ${perf.bought}/${perf.buyable} bought`),
+      tuneButton('parts-max', 'max parts', 'install the top member of every performance family and mark all 56 IDs as bought; aero stays as is'),
+    );
+    body.appendChild(partsRow);
+  }
+
+  body.appendChild(tuneNode(
+    'p',
+    'tune-note',
+    '0 is the low end, 100 is stock, 200 is the high end. The two 9-point curves are the ECU and turbo maps; '
+    + 'the other 23 bytes are suspension, gearing, nitrous, tyres/brakes and aero.',
+  ));
+}
+
+/* ---------- tuning writes ---------- */
 /* Garage records live in GARAGE.DAT, which has no checksums of its own. The
    career fingerprint hashes only the career save, so a garage write needs no
    re-link - it just has to travel in the rebuilt archive. */
-function commitGarage(label, mutate) {
+function commitGarage(label, mutate, opts = {}) {
   if (!state.garageBytes || !state.garageEntry) {
     say('error: this save has no GARAGE.DAT', 'err');
     return false;
@@ -813,6 +1003,7 @@ function commitGarage(label, mutate) {
     }
     renderReport();
     updateStatus();
+    if (opts.rerenderTuning !== false && state.view === 'tuning') renderTuning();
     return true;
   } catch (err) {
     say(`error: ${err.message}`, 'err');
@@ -820,45 +1011,118 @@ function commitGarage(label, mutate) {
   }
 }
 
-function handleTuneAct(act, slotIndex) {
-  if (!state.save || !slotIndex) return;
-  if (act === 'tune-save') {
-    saveTunePreset(slotIndex);
+function applyCarWrite(label, mutate, opts = {}) {
+  const target = carTarget(state.tuneCar);
+  if (!target) {
+    say('error: select a car first', 'err');
+    return false;
+  }
+  if (target.garage) return commitGarage(label, (bytes) => mutate(bytes, target.base), opts);
+  return commit(label, (save) => mutate(save.bytes, target.base), { car: true, ...opts });
+}
+
+function currentTune() {
+  return state.tuneCar ? carTune(state.tuneCar) : null;
+}
+
+function currentSetupBytes() {
+  const tune = currentTune();
+  if (!tune) return null;
+  return Uint8Array.from(tune.setups[state.tuneEvent].bytes);
+}
+
+function updateTuneRaw() {
+  const raw = document.getElementById('tune-raw');
+  const tune = currentTune();
+  if (!raw || !tune) return;
+  const bytes = tune.setups[state.tuneEvent].bytes;
+  raw.textContent = `raw ${bytes.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`;
+}
+
+function commitTuneField(index, value) {
+  if (!state.tuneCar) return;
+  const setup = currentSetupBytes();
+  if (!setup || !(index >= 0 && index < N.SETUP_SIZE)) return;
+  const byte = Math.max(0, Math.min(N.MAX_TUNE_BYTE, Math.round(Number(value) || 0)));
+  if (setup[index] === byte) return;
+  setup[index] = byte;
+  const label = `tune ${N.SETUP_NAMES[state.tuneEvent]} · byte ${index} = ${byte} · slot ${state.tuneCar}`;
+  const done = applyCarWrite(
+    label,
+    (bytes, base) => N.writeSetupAt(bytes, base, state.tuneEvent, setup),
+    { rerenderTuning: false },
+  );
+  if (done) updateTuneRaw();
+}
+
+function handleTuneAct(act) {
+  if (act === 'go-editor') {
+    setView('editor');
     return;
   }
-  const garage = isGarageSlot(slotIndex);
-  const base = garage ? N.garageBase(slotIndex) : 0;
+  if (act === 'download-file') {
+    download();
+    return;
+  }
+  if (!state.save || !state.tuneCar) return;
+  if (act === 'tune-save') {
+    saveTunePreset(state.tuneCar);
+    return;
+  }
 
-  if (act === 'tune-max') {
-    const label = `dyno max (ecu + turbo) · slot ${slotIndex}`;
-    if (garage) commitGarage(label, (b) => N.fillCurvesAt(b, base, N.MAX_TUNE_BYTE));
-    else commit(label, (s) => s.fillCurves(slotIndex, N.MAX_TUNE_BYTE), { car: true });
-  } else if (act === 'tune-ramp') {
-    const label = `dyno ramp (neutral -> max at high rpm) · slot ${slotIndex}`;
-    if (garage) commitGarage(label, (b) => N.fillRampAt(b, base));
-    else commit(label, (s) => s.fillCurveRamp(slotIndex), { car: true });
-  } else if (act === 'tune-stock') {
-    const label = `dyno neutral (ecu + turbo) · slot ${slotIndex}`;
-    if (garage) commitGarage(label, (b) => N.fillCurvesAt(b, base, N.NEUTRAL_BYTE));
-    else commit(label, (s) => s.fillCurves(slotIndex, N.NEUTRAL_BYTE), { car: true });
-  } else if (act === 'uniques-on') {
-    const label = `uniques all · slot ${slotIndex}`;
-    if (garage) commitGarage(label, (b) => N.setUniquesAt(b, base, true));
-    else commit(label, (s) => s.setUniques(slotIndex, true), { car: true });
-  } else if (act === 'uniques-off') {
-    const label = `uniques none · slot ${slotIndex}`;
-    if (garage) commitGarage(label, (b) => N.setUniquesAt(b, base, false));
-    else commit(label, (s) => s.setUniques(slotIndex, false), { car: true });
-  } else if (act === 'parts-max') {
-    const label = `parts max · slot ${slotIndex}`;
-    let families = 0;
-    if (garage) {
-      const done = commitGarage(label, (b) => { families = N.maxPerformanceAt(b, base); });
-      if (done) say(`  ${families} performance families · 56 purchase bits on`, 'dim');
-    } else {
-      const done = commit(label, (s) => { families = N.maxPerformanceAt(s.bytes, N.careerBase(slotIndex)); }, { car: true });
-      if (done) say(`  ${families} performance families · 56 purchase bits on`, 'dim');
+  const slotIndex = state.tuneCar;
+  const setupIndex = state.tuneEvent;
+  const setup = currentSetupBytes();
+  if (!setup && act !== 'uniques-on' && act !== 'uniques-off' && act !== 'parts-max') return;
+
+  if (act === 'event-stock') {
+    setup.fill(N.NEUTRAL_BYTE);
+    applyCarWrite(
+      `tune ${N.SETUP_NAMES[setupIndex]} · stock · slot ${slotIndex}`,
+      (bytes, base) => N.writeSetupAt(bytes, base, setupIndex, setup),
+    );
+  } else if (act === 'event-max') {
+    for (const curve of N.TUNE_CURVES) {
+      for (let i = 0; i < N.CURVE_POINTS; i++) setup[curve.offset + i] = N.MAX_TUNE_BYTE;
     }
+    applyCarWrite(
+      `tune ${N.SETUP_NAMES[setupIndex]} · max curve · slot ${slotIndex}`,
+      (bytes, base) => N.writeSetupAt(bytes, base, setupIndex, setup),
+    );
+  } else if (act === 'event-ramp') {
+    const step = (N.MAX_TUNE_BYTE - N.NEUTRAL_BYTE) / (N.CURVE_POINTS - 1);
+    for (const curve of N.TUNE_CURVES) {
+      for (let i = 0; i < N.CURVE_POINTS; i++) {
+        setup[curve.offset + i] = Math.round(N.NEUTRAL_BYTE + step * i);
+      }
+    }
+    applyCarWrite(
+      `tune ${N.SETUP_NAMES[setupIndex]} · ramp curve · slot ${slotIndex}`,
+      (bytes, base) => N.writeSetupAt(bytes, base, setupIndex, setup),
+    );
+  } else if (act === 'event-copy-all') {
+    const block = new Uint8Array(N.SETUP_COUNT * N.SETUP_SIZE);
+    for (let s = 0; s < N.SETUP_COUNT; s++) block.set(setup, s * N.SETUP_SIZE);
+    applyCarWrite(
+      `tune ${N.SETUP_NAMES[setupIndex]} -> all events · slot ${slotIndex}`,
+      (bytes, base) => N.writeTuneAt(bytes, base, block),
+    );
+  } else if (act === 'all-stock') {
+    const block = new Uint8Array(N.SETUP_COUNT * N.SETUP_SIZE).fill(N.NEUTRAL_BYTE);
+    applyCarWrite(
+      `all tune setups stock · slot ${slotIndex}`,
+      (bytes, base) => N.writeTuneAt(bytes, base, block),
+    );
+  } else if (act === 'uniques-on') {
+    applyCarWrite(`uniques all · slot ${slotIndex}`, (bytes, base) => N.setUniquesAt(bytes, base, true));
+  } else if (act === 'uniques-off') {
+    applyCarWrite(`uniques none · slot ${slotIndex}`, (bytes, base) => N.setUniquesAt(bytes, base, false));
+  } else if (act === 'parts-max') {
+    let families = 0;
+    const done = applyCarWrite(`parts max · slot ${slotIndex}`, (bytes, base) => {
+      families = N.maxPerformanceAt(bytes, base);
+    });
+    if (done) say(`  ${families} performance families · 56 purchase bits on`, 'dim');
   }
 }
 
@@ -883,8 +1147,9 @@ function saveTunePreset(slotIndex) {
     return;
   }
   say(`$ save tune "${name}"`, 'cmd');
-  say('  kept in this browser · pick it from any car\'s apply preset list', 'dim');
+  say('  kept in this browser · pick it from the tuning tab\'s apply list', 'dim');
   renderReport();
+  if (state.view === 'tuning') renderTuning();
 }
 
 function applyTunePreset(name, slotIndex) {
@@ -895,19 +1160,13 @@ function applyTunePreset(name, slotIndex) {
     say(`error: preset "${name}" is damaged`, 'err');
     return;
   }
-  const label = `apply tune "${name}" · slot ${slotIndex}`;
-  if (isGarageSlot(slotIndex)) {
-    const base = N.garageBase(slotIndex);
-    commitGarage(label, (b) => {
-      N.writeTuneAt(b, base, block);
-      N.writeUniquesAt(b, base, preset.uniques);
-    });
-  } else {
-    commit(label, (s) => {
-      s.writeTune(slotIndex, block);
-      s.writeUniques(slotIndex, preset.uniques);
-    }, { car: true });
-  }
+  const previous = state.tuneCar;
+  state.tuneCar = slotIndex;
+  applyCarWrite(`apply tune "${name}" · slot ${slotIndex}`, (bytes, base) => {
+    N.writeTuneAt(bytes, base, block);
+    N.writeUniquesAt(bytes, base, preset.uniques);
+  });
+  state.tuneCar = previous;
 }
 
 /* ---------- download ---------- */
@@ -1107,15 +1366,11 @@ el.carsBody.addEventListener('click', (e) => {
     if (select) swapCars(Number(select.dataset.swapFrom), Number(select.value));
     return;
   }
-  const act = e.target.closest('button[data-act]');
-  if (act) {
-    handleTuneAct(act.dataset.act, Number(act.dataset.slot));
-    return;
-  }
   const car = e.target.closest('tr.carrow');
   if (car) {
     const index = Number(car.dataset.slot);
     state.detailSlot = state.detailSlot === index ? null : index;
+    state.tuneCar = index;
     renderReport();
     return;
   }
@@ -1125,10 +1380,53 @@ el.carsBody.addEventListener('click', (e) => {
   }
 });
 
-el.carsBody.addEventListener('change', (e) => {
-  const sel = e.target.closest('select[data-act="tune-apply"]');
-  if (!sel || !sel.value) return;
-  applyTunePreset(sel.value, Number(sel.dataset.slot));
+el.tuningBody.addEventListener('click', (e) => {
+  const tab = e.target.closest('button[data-tune-event]');
+  if (tab) {
+    state.tuneEvent = Number(tab.dataset.tuneEvent);
+    renderTuning();
+    return;
+  }
+  const act = e.target.closest('button[data-tune-act]');
+  if (act) handleTuneAct(act.dataset.tuneAct);
+});
+
+el.tuningBody.addEventListener('input', (e) => {
+  const input = e.target.closest('[data-tune-index]');
+  if (!input) return;
+  const field = input.closest('.tune-field');
+  if (!field) return;
+  const range = field.querySelector('.tune-range');
+  const number = field.querySelector('.tune-num');
+  const raw = input === number ? number.value : range.value;
+  if (raw === '') return;
+  const value = Math.max(0, Math.min(N.MAX_TUNE_BYTE, Math.round(Number(raw) || 0)));
+  range.value = String(value);
+  number.value = String(value);
+});
+
+el.tuningBody.addEventListener('change', (e) => {
+  if (e.target.id === 'tune-car') {
+    state.tuneCar = Number(e.target.value);
+    renderTuning();
+    return;
+  }
+  if (e.target.id === 'tune-preset') {
+    if (e.target.value) applyTunePreset(e.target.value, state.tuneCar);
+    return;
+  }
+  const input = e.target.closest('[data-tune-index]');
+  if (!input) return;
+  if (input.value === '') {
+    renderTuning();
+    return;
+  }
+  const value = Number(input.value);
+  if (!Number.isFinite(value)) {
+    renderTuning();
+    return;
+  }
+  commitTuneField(Number(input.dataset.tuneIndex), value);
 });
 
 el.revert.addEventListener('click', () => {
@@ -1149,16 +1447,13 @@ el.reset.addEventListener('click', () => {
   updateStatus();
 });
 
-el.navHelp.addEventListener('click', (e) => {
+el.navEditor.addEventListener('click', (e) => {
   e.preventDefault();
-  say('');
-  say('help', 'hl');
-  say('  drop the profile file (no extension, 54,966 B) or the whole backup .zip', 'dim');
-  say('  money    int32 at 0x0A16A, 0..2,147,483,647; the three CRCs are recomputed', 'dim');
-  say('  driver   Latin-1, up to 31 bytes, at 0x0D225', 'dim');
-  say('  stage    0 intro · 1-5 career · 6 post-career, at 0x0A175', 'dim');
-  say('  garage   GARAGE.DAT is never rewritten; the money sits outside its fingerprint', 'dim');
-  say("  restore  Saves → Restore on nfsu2mod.xyz, then keep this browser's saves", 'dim');
+  setView('editor');
+});
+el.navTuning.addEventListener('click', (e) => {
+  e.preventDefault();
+  setView('tuning');
 });
 
 /* ---------- boot ---------- */
@@ -1166,6 +1461,5 @@ el.clearRoam.checked = localStorage.getItem('nfsu2save.clearRoam') !== 'off';
 el.clearRoam.addEventListener('change', () => {
   localStorage.setItem('nfsu2save.clearRoam', el.clearRoam.checked ? 'on' : 'off');
 });
-say('$ nfsu2save', 'cmd');
-say('  this tab only · nothing uploaded · every edit re-checksums the container', 'dim');
+applyView();
 updateStatus();
