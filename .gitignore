@@ -1,0 +1,7 @@
+# scratch harnesses for screenshots / one-off checks
+_*.html
+_demo*
+*.bak
+
+# unreferenced art source (the cut-out actually used is logo-bga.png)
+bga_hitam_mengkilat_cutout.png

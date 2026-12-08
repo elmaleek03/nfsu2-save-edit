@@ -11,9 +11,12 @@ index.html   bench shell + panel markup
 styles.css   light aluminium / dark garage hardware theme
 core.js      format code — career profile, N2GA garage, zip read/rebuild (DOM-free)
 widebody.js  widebody kit hashes for the 28 cars that support them
-app.js       UI wiring — Garage and Tuning views
-fonts/       self-hosted Chakra Petch + Michroma
+car-art.js   car asset -> sliced blueprint art manifest
+car-art/     97 side-view line-art cutouts, one per car with a blueprint
+app.js       UI wiring - Garage and Car Workbench views
+fonts/       self-hosted Saira + Orbitron + JetBrains Mono (variable woff2)
 test/        node harness for core.js
+tools/       build-car-art.py — re-slices the blueprint grids
 ```
 
 ## Use
@@ -50,13 +53,36 @@ one 2,034-byte record per further slot: **5 records on plain nfsu2-web (slots
 empty and its payload starts 8 bytes in, so the same offsets apply as in a
 career slot (`+0x14` car type, `+0x2BC` model key, `+0x27C` used flag).
 
-The Garage view shows one card per used car with a side-view blueprint and a
-Top Speed / Acceleration / Handling summary. Empty bays collapse into a
-Show Empty Bays latch. Each card names the car's own asset: a car type is
-`bStringHash` of the name (`h = 0xFFFFFFFF`, then `h = h*33 + byte` per upper-case
-character), and the table holds the 98 `CARS\<name>` entries this build loads —
-stock cars plus the mod's add-ons, including the Renault 5 Turbo (`R5TURBO`).
-A hash outside that set shows as `Unknown Vehicle` rather than a guess.
+The Garage view shows one card per used car with its own side-view blueprint
+line drawing and a Top Speed / Acceleration / Handling summary. Empty bays
+collapse into a Show Empty Bays latch. Each card names the car's own asset: a
+car type is `bStringHash` of the name (`h = 0xFFFFFFFF`, then `h = h*33 + byte`
+per upper-case character), and the table holds the 98 `CARS\<name>` entries the
+recompiled nfsu2mod.xyz build loads — its 94 base cars plus `STAGEA`,
+`JUMBUCK`, `NEON` and `XK8`, minus the `959`, `IF`, `LEONCP` and `LFA` folders
+that build drops. A hash outside that set shows as `Unknown Vehicle` rather
+than a guess.
+
+A few models sit in another car's asset slot, so the label follows the model on
+screen rather than the folder name: `MERC560SE` shows the Mercedes-Benz 190E
+2.5-16 Evo II, `ELISE` the Lotus Elise S1 (1999), `M3GTR` the BMW M3 E46, and
+`STAGEA`/`JUMBUCK` the Nissan Stagea (1997) and Proton Jumbuck.
+
+The card art is one transparent `car-art/<ASSET>.webp` per car, sliced from the
+generated blueprint grids in `blueprint-car-asset/` by `tools/build-car-art.py`
+and listed in `car-art.js`. Ink is baked for the light bench and the dark theme
+lifts it with a filter, so the same file reads on both. Every asset has a cut
+except the `LOCK` placeholder, which falls back to the generic SVG sketch. To
+regenerate:
+
+```sh
+python tools/build-car-art.py   # needs pillow + numpy
+```
+
+The grids are drawn from two prompt documents: `blueprint-prompts.md` (pages
+1–5, the original 97 cars) and `blueprint-prompts-missing.md` (page 6, the four
+cars the recompiled build added). The slicer reads the car order out of both and
+matches page *n* to prompt block *n*.
 
 The card foot shows fitted parts, owned uniques and the fitted widebody kit;
 selecting the card opens the Tuning bench for that bay. The summary bars are
@@ -119,7 +145,10 @@ show the row.
 
 ## Tuning
 
-The Tuning bench reads the same car records the garage cards show. The car
+The Tuning bench reads the same car records the garage cards show. It is one
+page, not a tabbed cockpit: the car's side-view art and the event / preset rack
+sit side by side at the top, the mechanical racks and the dyno curves fill the
+middle, and the uniques, inventory and widebody panels follow underneath. The car
 selector switches to any used car (career slot 1-5 or `GARAGE.DAT` slot 6-25),
 then pick one of the five event
 setups — Circuit, Drag, Drift, Street X, URL. Each setup is 41 raw bytes at

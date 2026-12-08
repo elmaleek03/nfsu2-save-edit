@@ -621,28 +621,38 @@ const NFSU2 = (() => {
   /* ---------- car names ----------
      A car type is bStringHash(car asset name): h = 0xFFFFFFFF, then h = h*33 +
      byte per character, uppercase. The names below are the CARS\<name> folders
-     the game loads (stock cars plus this build's add-ons), harvested from the
-     game data, so a lookup either resolves exactly or not at all. */
+     the game loads, harvested from the recompiled nfsu2mod.xyz build
+     (filelist + GLOBALB.BUN), so a lookup either resolves exactly or not at
+     all. Cars dropped by that build (959, IF, LEONCP, LFA) are not listed. */
   const CAR_NAMES = [
-    '200SXS14A', '240SX', '3000GT', '300ZX', '350Z', '4DR_SEDAN', '4DR_SEDAN02', '959', '996', 'A3',
+    '200SXS14A', '240SX', '3000GT', '300ZX', '350Z', '4DR_SEDAN', '4DR_SEDAN02', '996', 'A3',
     'ACCORD', 'AMBULANCE', 'BB6', 'BMW850', 'BOXSTER986', 'BUS', 'CELICA', 'CELICAT205', 'CHARGER',
     'CIVIC', 'CIVICEG', 'CIVICEK9', 'COBRA', 'COROLLA', 'CORSA', 'CORVETTEC5', 'COUPE', 'CRXDS',
     'CRXSIR', 'E36', 'ECLIPSE', 'ECLIPSE03', 'ELISE', 'ESCALADE', 'ESCORT', 'EVO9IX', 'FAIRZ',
     'FIRETRUCK', 'FOCUS', 'FTOGPR', 'G35', 'G55', 'GOLF', 'GS300', 'GT86ZN', 'GTI3', 'GTO',
-    'HATCHBACK', 'HATCHBACK02', 'HUMMER', 'IF', 'IMPALA', 'IMPREZA', 'IMPREZAWRX', 'INFIFX45',
-    'INTEGRA', 'IS300', 'LANCER', 'LANCEREVO4', 'LANCEREVO8', 'LEONCP', 'LFA', 'LOCK', 'M3GTR',
-    'MERC560SE', 'MIATA', 'MINIVAN', 'MR2AW1', 'MRS', 'MUSTANGGT', 'NAVIGATOR', 'NEONC', 'NSX',
-    'NSX91', 'PANELVAN', 'PARCELVAN', 'PEUGOT', 'PEUGOT106', 'PICKUP', 'R5TURBO', 'R33', 'RSX', 'RX7', 'RX8',
-    'S2000', 'SAVANNA', 'SC300Z30', 'SENTRA', 'SILVIA', 'SKYLINE', 'SUPRA', 'SUPRAGA70', 'SUV',
-    'TAXI', 'TAXI02', 'TIBURON', 'TT', 'VIPER',
+    'HATCHBACK', 'HATCHBACK02', 'HUMMER', 'IMPALA', 'IMPREZA', 'IMPREZAWRX', 'INFIFX45', 'INTEGRA',
+    'IS300', 'JUMBUCK', 'LANCER', 'LANCEREVO4', 'LANCEREVO8',
+    'LOCK', 'M3GTR', 'MERC560SE', 'MIATA', 'MINIVAN', 'MR2AW1', 'MRS', 'MUSTANGGT', 'NAVIGATOR',
+    'NEON', 'NEONC', 'NSX', 'NSX91', 'PANELVAN', 'PARCELVAN', 'PEUGOT', 'PEUGOT106', 'PICKUP',
+    'R5TURBO', 'R33', 'RSX', 'RX7', 'RX8', 'S2000', 'SAVANNA', 'SC300Z30', 'SENTRA', 'SILVIA',
+    'SKYLINE', 'STAGEA', 'SUPRA', 'SUPRAGA70', 'SUV', 'TAXI', 'TAXI02', 'TIBURON', 'TT', 'VIPER',
+    'XK8',
   ];
 
   /* Only the codes that read badly keep a short label; everything else shows
-     the asset name the game itself uses. */
+     the asset name the game itself uses. The recompiled build swapped a few
+     models into existing asset slots (560 SEC -> 190E Evo II, Elise 111R ->
+     Elise S1, M3 GTR -> M3 E46), so those labels follow the new models. */
   const CAR_LABELS = {
-    MERC560SE: '560 SEC',
+    MERC560SE: '190E Evo II',
     MR2AW1: 'MR2 AW11',
     E36: 'M3 E36',
+    M3GTR: 'M3 E46',
+    ELISE: 'Elise S1',
+    STAGEA: 'Nissan Stagea',
+    JUMBUCK: 'Proton Jumbuck',
+    NEON: 'Dodge Neon',
+    XK8: 'Jaguar XK8',
     BB6: 'Prelude BB6',
     CELICAT205: 'Celica GT-Four',
     EVO9IX: 'Lancer Evo IX',

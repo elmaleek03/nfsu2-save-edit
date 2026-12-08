@@ -64,6 +64,14 @@ async function main() {
   assert.equal(N.carName(0x0150fb80), '240SX');
   assert.equal(N.carName(0x3da71672), 'R5TURBO');
   assert.equal(N.carName(0xdeadbeef), null);
+  // the recompiled build: new assets resolve, dropped ones stay unknown
+  assert.equal(N.carName(0x7ab6d594), 'STAGEA');
+  assert.equal(N.carLabel(0x7ab6d594), 'Nissan Stagea');
+  assert.equal(N.carLabel(N.bStringHash('MERC560SE')), '190E Evo II');
+  assert.equal(N.carLabel(N.bStringHash('ELISE')), 'Elise S1');
+  assert.equal(N.carLabel(N.bStringHash('M3GTR')), 'M3 E46');
+  assert.equal(N.carName(N.bStringHash('959')), null);
+  assert.equal(N.carName(N.bStringHash('LFA')), null);
   const usedCareer = save.slots().filter((s) => s.used);
   const named = usedCareer.filter((s) => N.carName(s.carType));
   ok(`car names resolve for ${named.length}/${usedCareer.length} career slots`);

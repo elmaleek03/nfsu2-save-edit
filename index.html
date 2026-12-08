@@ -1,171 +1,260 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
 
-    <title>NgawiGarageTuningHouse — NFSU2 save bench</title>
-    <meta name="description" content="NgawiGarageTuningHouse: edit NFSU2 career saves, tuning setups, unique performance categories and part unlocks. Reads a bare profile or an nfsu2-web backup zip. Everything stays on this machine." />
+    <title>Bengkel Mas Amba — Tuning House</title>
+    <meta name="description" content="Bengkel Mas Amba — Tuning House: edit NFSU2 career saves, tuning setups, unique performance categories and part unlocks. Reads a bare profile or an nfsu2-web backup zip. Everything stays on this machine." />
 
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
   </head>
 
   <body>
-    <div class="bench">
-      <header class="bench__header">
-        <a class="brand" href="./" aria-label="NgawiGarageTuningHouse home">
-          <span class="brand__badge" aria-hidden="true">NG</span>
-          <span class="brand__type">
-            <span class="brand__name">NgawiGarage</span>
-            <span class="brand__sub">Tuning House</span>
-          </span>
-        </a>
+    <div class="shell">
+      <main class="stage-area">
+        <!-- ============ HOME VIEW ============ -->
+        <section class="view view--garage" id="view-garage" aria-label="Garage home">
+          <!-- Section A: architectural garage poster banner -->
+          <section class="garage-arch-banner" aria-label="Bengkel Mas Amba">
+            <div class="banner__ibeam">
+              <span class="banner__rivets" aria-hidden="true"></span>
 
-        <span class="grille" aria-hidden="true"></span>
+              <div class="banner__status">
+                <span class="led led--ok" id="tel-led" aria-hidden="true"></span>
+                <span class="mono banner__save" id="tel-save">NFS Underground 2 · no profile</span>
+                <span class="mono banner__dirty" id="tel-dirty" hidden>• 0 unsaved changes</span>
+              </div>
 
-        <button class="theme-toggle" id="theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Dark workspace">
-          <span class="theme-toggle__track"><span class="theme-toggle__knob"></span></span>
-          <span class="theme-toggle__label" id="theme-label">Light</span>
-        </button>
-      </header>
+              <span class="banner__mark">
+                <img class="banner__mark-logo" src="logo-bga.png" alt="" draggable="false" decoding="async" />
+                <span class="banner__mark-type">
+                  <span class="banner__mark-name">BENGKEL MAS AMBA</span>
+                  <span class="banner__mark-sub mono">Tuning House &bull; NFSU2</span>
+                </span>
+              </span>
 
-      <main class="bench__main">
-        <section class="loader" id="drop" tabindex="0" role="button" aria-label="Load a save file or backup zip">
-          <span class="loader__slot" aria-hidden="true">
+              <span class="led led--amber" aria-hidden="true"></span>
+            </div>
+
+            <div class="banner__downlights" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+
+            <div class="banner__facade">
+              <div class="garage-louver-wing garage-louver-wing--left" aria-hidden="true"></div>
+
+              <div class="banner__crest">
+                <div class="crest__frame crest__frame--logo">
+                  <span class="crest__bolt crest__bolt--tl" aria-hidden="true"></span>
+                  <span class="crest__bolt crest__bolt--tr" aria-hidden="true"></span>
+                  <span class="crest__bolt crest__bolt--bl" aria-hidden="true"></span>
+                  <span class="crest__bolt crest__bolt--br" aria-hidden="true"></span>
+                  <div class="crest__plate crest__plate--logo">
+                    <img class="crest__logo" src="logo-bga.png" alt="Bengkel Mas Amba logo" draggable="false" decoding="async" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="garage-louver-wing garage-louver-wing--right" aria-hidden="true"></div>
+            </div>
+
+            <div class="banner__base">
+              <div class="banner__actions">
+                <button class="hw-btn hw-btn-dark" id="revert" type="button" disabled>Revert</button>
+                <button class="hw-btn hw-btn-amber" id="export-save" type="button">Export Save</button>
+                <button class="rocker" id="theme-toggle" type="button" role="switch" aria-checked="true" aria-label="Switch to light workspace">
+                  <span class="rocker__track" aria-hidden="true"><span class="rocker__knob"></span></span>
+                  <span class="rocker__text" id="theme-label">DARK</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Idle loader -->
+          <section class="hw-card idle-card" id="idle-card">
+            <div class="idle-card__body">
+              <span class="idle-card__kicker mono">Session &mdash; No File Loaded</span>
+              <h1 class="idle-card__title">Load a career profile or a full backup</h1>
+              <p class="idle-card__copy">
+                Drop the bare 54,966-byte profile, or the whole nfsu2-web / nfsu2mod backup zip.
+                Parsing, checksums and ZIP rebuilds run in this tab. Nothing is uploaded.
+              </p>
+              <button class="hw-btn hw-btn-ivory" id="load-empty-btn" type="button">Load Profile / Backup</button>
+            </div>
+          </section>
+
+          <!-- Section B: Saves profile & world card -->
+          <section class="hw-card session-card" id="session-card" hidden>
+            <header class="card__head">
+              <div class="card__heading">
+                <span class="kicker mono">Session</span>
+                <h2 class="card__title">Profile &amp; World</h2>
+              </div>
+              <button class="hw-btn hw-btn-ivory" id="load-open" type="button">Load Profile / Backup</button>
+            </header>
+
+            <div class="session-grid">
+              <!-- Credits -->
+              <div class="module">
+                <label class="module__label mono" for="money">Credits</label>
+                <div class="hw-lcd-well lcd-field">
+                  <span class="lcd-field__mark" aria-hidden="true">$</span>
+                  <input class="lcd-field__input mono" id="money" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" aria-label="Credits" />
+                </div>
+                <div class="quick-row" id="credits-presets" aria-label="Credit presets">
+                  <button class="hw-btn hw-btn-ivory hw-btn-xs" type="button" data-money="1000000">1M</button>
+                  <button class="hw-btn hw-btn-ivory hw-btn-xs" type="button" data-money="10000000">10M</button>
+                  <button class="hw-btn hw-btn-ivory hw-btn-xs" type="button" data-money="99000000">99M</button>
+                  <button class="hw-btn hw-btn-ivory hw-btn-xs" type="button" data-money="max">Max</button>
+                </div>
+                <span class="module__note mono">live &bull; no apply button</span>
+              </div>
+
+              <!-- Driver -->
+              <div class="module">
+                <label class="module__label mono" for="name">Driver</label>
+                <div class="hw-lcd-well lcd-field">
+                  <span class="lcd-field__mark" aria-hidden="true">ID</span>
+                  <input class="lcd-field__input mono" id="name" type="text" maxlength="15" spellcheck="false" autocomplete="off" aria-label="Driver name" />
+                </div>
+                <span class="module__note mono" id="driver-note">ASCII &bull; 15 chars max</span>
+              </div>
+
+              <!-- Stage -->
+              <div class="module">
+                <span class="module__label mono">Stage</span>
+                <div class="stage-module">
+                  <div class="hw-lcd-well stage-well">
+                    <span class="stage-well__digits mono" id="stage-value">00</span>
+                  </div>
+                  <div class="stage-stepper">
+                    <button class="hw-btn hw-btn-ivory hw-btn-step" id="stage-up" type="button" aria-label="Increase stage">&#9650;</button>
+                    <button class="hw-btn hw-btn-ivory hw-btn-step" id="stage-down" type="button" aria-label="Decrease stage">&#9660;</button>
+                  </div>
+                </div>
+                <span class="module__note mono" id="stage-name">Intro</span>
+              </div>
+
+              <!-- Clear roam overrides -->
+              <div class="module">
+                <span class="module__label mono">Clear Roam Overrides</span>
+                <label class="rocker rocker--wide">
+                  <input type="checkbox" id="clear-roam" />
+                  <span class="rocker__track" aria-hidden="true"><span class="rocker__knob"></span></span>
+                  <span class="rocker__text mono" id="roam-state">ENABLED</span>
+                </label>
+                <span class="module__note mono">settings.ini &bull; block &bull; cars &bull; collide &bull; friends</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section C: garage cars roster -->
+          <section class="hw-card roster-card" id="roster-card" hidden>
+            <header class="card__head roster__head">
+              <div class="card__heading">
+                <span class="kicker mono">Garage</span>
+                <h2 class="card__title" id="cars-head">Cars &middot; 0 Of 25 In Use</h2>
+                <span class="roster__counts mono" id="cars-counts"></span>
+              </div>
+              <div class="seg-actions" role="group" aria-label="Slot filter">
+                <button class="hw-btn hw-btn-dark is-active" id="filter-career" type="button" aria-pressed="true">Career Slots (1&ndash;5)</button>
+                <button class="hw-btn hw-btn-dark" id="filter-all" type="button" aria-pressed="false">All Slots (1&ndash;25)</button>
+              </div>
+            </header>
+            <div class="car-grid" id="cars-body"></div>
+          </section>
+        </section>
+
+        <!-- ============ CAR WORKBENCH VIEW ============ -->
+        <section class="view view--workbench" id="view-workbench" aria-label="Car workbench" hidden>
+          <header class="wb-head" id="wb-head">
+            <div class="wb-head__left">
+              <button class="hw-btn hw-btn-dark" id="back-to-garage" type="button">&larr; Back to Garage</button>
+              <div class="cycle">
+                <button class="hw-btn hw-btn-dark hw-btn-icon" id="car-prev" type="button" aria-label="Previous car">&#9664;</button>
+                <select class="hw-select mono" id="car-select" aria-label="Select car"></select>
+                <button class="hw-btn hw-btn-dark hw-btn-icon" id="car-next" type="button" aria-label="Next car">&#9654;</button>
+              </div>
+            </div>
+
+            <div class="wb-head__right">
+              <span class="mono wb-meta" id="wb-meta">Bay 1 &middot; career save &middot; handle 0x00000000</span>
+            </div>
+          </header>
+
+          <div class="wb-panel" id="wb-dyno"></div>
+        </section>
+      </main>
+
+      <!-- ============ save diagnostics strip ============ -->
+      <section class="diagnostics" id="diagnostics" aria-label="Save diagnostics" hidden>
+        <div class="diagnostics__cell">
+          <span class="diagnostics__label mono">Checksums</span>
+          <span class="led-group" id="diag-checksums"></span>
+        </div>
+        <div class="diagnostics__cell">
+          <span class="diagnostics__label mono">File</span>
+          <span class="diagnostics__value mono" id="diag-file">&mdash;</span>
+        </div>
+        <div class="diagnostics__cell">
+          <span class="diagnostics__label mono">Blocks</span>
+          <span class="diagnostics__value mono" id="diag-blocks">&mdash;</span>
+        </div>
+        <div class="diagnostics__cell">
+          <span class="diagnostics__label mono">Garage</span>
+          <span class="diagnostics__value mono" id="diag-garage">&mdash;</span>
+        </div>
+        <div class="diagnostics__cell">
+          <span class="diagnostics__label mono">Events</span>
+          <span class="diagnostics__value mono" id="diag-events">&mdash;</span>
+        </div>
+        <div class="diagnostics__cell diagnostics__cell--ring">
+          <span class="diagnostics__label mono">Backup Ring</span>
+          <button class="hw-btn hw-btn-dark hw-btn-xs" id="ring-toggle" type="button" aria-expanded="false">Backup &middot; 0 Entries &#9662;</button>
+        </div>
+        <div class="ring-drawer" id="ring-drawer" hidden>
+          <div class="ring-drawer__head">
+            <span class="mono">Recent local ring backups</span>
+            <button class="hw-btn hw-btn-dark hw-btn-xs" id="ring-clear" type="button">Clear Ring</button>
+          </div>
+          <div class="ring-list" id="ring-list"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ load modal ============ -->
+    <div class="modal" id="load-modal" hidden>
+      <div class="modal__card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <header class="modal__head">
+          <h2 class="modal__title" id="modal-title">Load Profile / Backup</h2>
+          <button class="hw-btn hw-btn-dark hw-btn-icon" id="modal-close" type="button" aria-label="Close">&times;</button>
+        </header>
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose a profile or backup zip">
+          <span class="dropzone__slot" aria-hidden="true">
             <svg viewBox="0 0 64 64" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 20h40v24H12z" opacity=".45"/>
               <path d="M22 20v-6h20v6"/>
               <path d="M32 28v14M25 35l7 7 7-7"/>
             </svg>
           </span>
-          <span class="loader__text" id="drop-text">Load a career profile or a full backup</span>
-          <span class="loader__hint" id="drop-hint">Click to browse — profile or .zip</span>
+          <span class="dropzone__text" id="drop-text">Drop a career profile or a full backup</span>
+          <span class="dropzone__hint mono" id="drop-hint">or click to browse &mdash; .profile / .zip</span>
           <input type="file" id="file" accept=".zip,application/zip" hidden />
-        </section>
-
-        <div class="dashboard">
-          <section class="panel panel--profile" id="editor" hidden>
-            <header class="panel__head">
-              <span class="panel__kicker">Session</span>
-              <h2 class="panel__title">Profile</h2>
-              <span class="panel__meta">Credits · Driver · Stage</span>
-            </header>
-
-            <div class="panel__body">
-              <div class="control">
-                <label class="control__label" for="money">Credits</label>
-                <div class="lcd lcd--wide">
-                  <span class="lcd__mark" aria-hidden="true">$</span>
-                  <input class="lcd__input" id="money" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" />
-                </div>
-                <button class="btn btn--primary" id="apply-money" type="button">Apply</button>
-              </div>
-
-              <div class="presets" id="presets" aria-label="Credit presets">
-                <button class="chip" type="button" data-money="1000000">1M</button>
-                <button class="chip" type="button" data-money="10000000">10M</button>
-                <button class="chip" type="button" data-money="99000000">99M</button>
-                <button class="chip chip--hot" type="button" data-money="max">Max</button>
-              </div>
-
-              <div class="control">
-                <label class="control__label" for="name">Driver</label>
-                <div class="lcd lcd--wide">
-                  <span class="lcd__mark" aria-hidden="true">ID</span>
-                  <input class="lcd__input" id="name" type="text" maxlength="31" spellcheck="false" autocomplete="off" />
-                </div>
-                <button class="btn" id="apply-name" type="button">Rename</button>
-              </div>
-
-              <div class="control control--stage">
-                <span class="control__label">Stage</span>
-                <div class="stage-row">
-                  <div class="stage-console">
-                    <div class="stage-screen">
-                      <span class="stage-screen__label">Stage</span>
-                      <output class="stage-screen__num" id="stage-value" for="stage">06</output>
-                      <span class="stage-screen__name" id="stage-name">Post-Career</span>
-                    </div>
-                    <div class="stage-steps">
-                      <button class="step" id="stage-up" type="button" aria-label="Increase stage">▲</button>
-                      <button class="step" id="stage-down" type="button" aria-label="Decrease stage">▼</button>
-                    </div>
-                  </div>
-                  <span class="control__note">0 intro · 1–5 career · 6 post-career</span>
-                  <button class="btn" id="apply-stage" type="button">Set</button>
-                </div>
-                <input id="stage" type="range" min="0" max="6" step="1" value="0" hidden />
-              </div>
-
-              <label class="switch">
-                <input type="checkbox" id="clear-roam" />
-                <span class="switch__track" aria-hidden="true"><span class="switch__knob"></span></span>
-                <span class="switch__copy">
-                  <span class="switch__label">Clear roam overrides</span>
-                  <span class="switch__note">settings.ini · block · cars · collide · friends</span>
-                </span>
-              </label>
-
-              <div class="actions">
-                <button class="btn btn--primary" id="download" type="button">Export</button>
-                <button class="btn" id="revert" type="button">Revert</button>
-                <button class="btn btn--ghost" id="reset" type="button">Clear</button>
-                <span class="pending" id="pending"></span>
-              </div>
-            </div>
-          </section>
-
-          <section class="panel panel--garage" id="report" hidden>
-            <header class="panel__head">
-              <div class="panel__heading">
-                <span class="panel__kicker">Garage</span>
-                <h2 class="panel__title" id="report-title"></h2>
-              </div>
-              <span class="panel__meta" id="report-meta"></span>
-            </header>
-
-            <div class="panel__body">
-              <div class="spec-grid" id="kv-body"></div>
-
-              <div class="garage__bar">
-                <h3 class="garage__heading" id="cars-head">Cars</h3>
-                <span class="garage__hint">Select a car to open its tune bench</span>
-              </div>
-
-              <div class="car-list" id="cars-body"></div>
-            </div>
-          </section>
         </div>
-
-        <section class="panel panel--tuning" id="tuning" hidden>
-          <header class="panel__head">
-            <div class="panel__heading">
-              <span class="panel__kicker">Console</span>
-              <h2 class="panel__title">Tuning Bench</h2>
-            </div>
-            <div class="panel__tools">
-              <span class="panel__meta">5 events · 41 bytes · 100 = stock</span>
-              <button class="btn btn--compact" id="back-to-garage" type="button">Back to Garage</button>
-            </div>
-          </header>
-          <div class="panel__body" id="tuning-body"></div>
-        </section>
-      </main>
-
-      <footer class="bench__footer">
-        <div class="status">
-          <span class="status__item" id="status-file">No file loaded</span>
-          <span class="status__item" id="status-crc">CRC —</span>
-        </div>
-        <span class="badge">Local Only · No Upload</span>
-      </footer>
+        <p class="modal__note mono">
+          Bare profile: 54,966 bytes, <span>NFS Underground 2/&lt;name&gt;/&lt;name&gt;</span>.
+          Backup: the whole zip from Saves &rarr; Download backup.
+        </p>
+      </div>
     </div>
 
     <div class="toasts" id="toasts" aria-live="polite"></div>
 
     <script src="core.js"></script>
     <script src="widebody.js"></script>
+    <script src="car-art.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

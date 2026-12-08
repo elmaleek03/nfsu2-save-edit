@@ -1,41 +1,43 @@
 'use strict';
 
 /* =========================================================
-   nfsu2save UI — terminal front end over core.js
+   NgawiGarage — Tuning House
+   UI shell over core.js. Save parsing, checksums and ZIP
+   rebuilds stay in core.js; this file only reads and paints.
    ========================================================= */
 
 const N = window.NFSU2;
 
-/* Ranges that must never move when a scalar field is edited. */
-const CAR_RECORDS = [0x5868, 0x8022]; // five career car records, 0x7F2 apart
-const FINGERPRINT_RANGE = [36, 39266]; // what GARAGE.DAT fingerprints
-
-function sameRegion(a, b, [start, end]) {
-  if (a.length !== b.length || b.length < end) return false;
-  for (let i = start; i < end; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
-const state = {
-  file: null,
-  kind: null,      // 'profile' | 'zip'
-  zip: null,
-  entry: null,
-  garage: null,
-  garageBytes: null,     // raw GARAGE.DAT, needed to re-link the fingerprint
-  garageOriginal: null,  // its bytes at load, to spot garage edits
-  garageEntry: null,
-  original: null,  // untouched profile bytes
-  save: null,      // working copy
-  showEmpty: false, // reveal empty car slots in the report
-  view: 'editor',   // 'editor' (garage) | 'tuning'
-  tuneCar: null,    // slot number selected for tuning
-  tuneEvent: 0,     // 0..4, Circuit..URL
-  tunes: {},        // named tuning presets kept in this browser
-};
+const CAR_RECORDS = [0x5868, 0x8022];
+const FINGERPRINT_RANGE = [36, 39266];
 
 const TUNES_KEY = 'nfsu2save.tunes';
 const THEME_KEY = 'nfsu2save.theme';
+const ROAM_KEY = 'nfsu2save.clearRoam';
+const RING_KEY = 'nfsu2save.ring';
+const RING_LIMIT = 15;
+const RING_BYTES_LIMIT = 300000;
+
+const state = {
+  file: null,
+  kind: null,            // 'profile' | 'zip'
+  zip: null,
+  entry: null,
+  garage: null,
+  garageBytes: null,
+  garageOriginal: null,
+  garageEntry: null,
+  original: null,
+  save: null,
+  view: 'garage',        // 'garage' | 'workbench'
+  tuneCar: null,
+  tuneEvent: 0,
+  filter: 'career',      // 'career' | 'all'
+  tunes: {},
+  rawOpen: false,
+  history: [],
+  edits: 0,
+};
 
 try {
   state.tunes = JSON.parse(localStorage.getItem(TUNES_KEY) || '{}') || {};
@@ -44,55 +46,70 @@ try {
 }
 
 const el = {
-  drop: document.getElementById('drop'),
-  file: document.getElementById('file'),
-  editor: document.getElementById('editor'),
-  money: document.getElementById('money'),
-  name: document.getElementById('name'),
-  stage: document.getElementById('stage'),
-  pending: document.getElementById('pending'),
-  download: document.getElementById('download'),
+  viewGarage: document.getElementById('view-garage'),
+  viewWorkbench: document.getElementById('view-workbench'),
+  idleCard: document.getElementById('idle-card'),
+  sessionCard: document.getElementById('session-card'),
+  rosterCard: document.getElementById('roster-card'),
+
+  telLed: document.getElementById('tel-led'),
+  telSave: document.getElementById('tel-save'),
+  telDirty: document.getElementById('tel-dirty'),
   revert: document.getElementById('revert'),
-  reset: document.getElementById('reset'),
-  statusFile: document.getElementById('status-file'),
-  statusCrc: document.getElementById('status-crc'),
-  applyMoney: document.getElementById('apply-money'),
-  applyName: document.getElementById('apply-name'),
-  applyStage: document.getElementById('apply-stage'),
-  presets: document.getElementById('presets'),
-  dropText: document.getElementById('drop-text'),
-  dropHint: document.getElementById('drop-hint'),
-  report: document.getElementById('report'),
-  reportTitle: document.getElementById('report-title'),
-  reportMeta: document.getElementById('report-meta'),
-  kvBody: document.getElementById('kv-body'),
-  carsHead: document.getElementById('cars-head'),
-  carsBody: document.getElementById('cars-body'),
-  clearRoam: document.getElementById('clear-roam'),
-  tuning: document.getElementById('tuning'),
-  tuningBody: document.getElementById('tuning-body'),
-  backToGarage: document.getElementById('back-to-garage'),
-  toasts: document.getElementById('toasts'),
+  exportSave: document.getElementById('export-save'),
   themeToggle: document.getElementById('theme-toggle'),
   themeLabel: document.getElementById('theme-label'),
+
+  loadEmpty: document.getElementById('load-empty-btn'),
+  loadOpen: document.getElementById('load-open'),
+  money: document.getElementById('money'),
+  name: document.getElementById('name'),
+  creditsPresets: document.getElementById('credits-presets'),
+  driverNote: document.getElementById('driver-note'),
   stageValue: document.getElementById('stage-value'),
   stageName: document.getElementById('stage-name'),
   stageUp: document.getElementById('stage-up'),
   stageDown: document.getElementById('stage-down'),
+  clearRoam: document.getElementById('clear-roam'),
+  roamState: document.getElementById('roam-state'),
+
+  carsHead: document.getElementById('cars-head'),
+  carsCounts: document.getElementById('cars-counts'),
+  carsBody: document.getElementById('cars-body'),
+  filterCareer: document.getElementById('filter-career'),
+  filterAll: document.getElementById('filter-all'),
+
+  backToGarage: document.getElementById('back-to-garage'),
+  carSelect: document.getElementById('car-select'),
+  carPrev: document.getElementById('car-prev'),
+  carNext: document.getElementById('car-next'),
+  wbMeta: document.getElementById('wb-meta'),
+  wbDyno: document.getElementById('wb-dyno'),
+
+  diagnostics: document.getElementById('diagnostics'),
+  diagChecksums: document.getElementById('diag-checksums'),
+  diagFile: document.getElementById('diag-file'),
+  diagBlocks: document.getElementById('diag-blocks'),
+  diagGarage: document.getElementById('diag-garage'),
+  diagEvents: document.getElementById('diag-events'),
+  ringToggle: document.getElementById('ring-toggle'),
+  ringDrawer: document.getElementById('ring-drawer'),
+  ringList: document.getElementById('ring-list'),
+  ringClear: document.getElementById('ring-clear'),
+
+  loadModal: document.getElementById('load-modal'),
+  modalClose: document.getElementById('modal-close'),
+  dropzone: document.getElementById('dropzone'),
+  file: document.getElementById('file'),
+  dropText: document.getElementById('drop-text'),
+  dropHint: document.getElementById('drop-hint'),
+
+  toasts: document.getElementById('toasts'),
 };
 
 const WIDEBODY = window.NFSU2_WIDEBODY || {};
 
-function widebodyFor(carName) {
-  return carName ? WIDEBODY[carName] || null : null;
-}
-
-function currentWidebodyHash(index) {
-  const target = carTarget(index);
-  return target ? N.readVisualHashAt(target.bytes, target.base, 6) : 0;
-}
-
-/* ---------- monochrome line-art icons ---------- */
+/* ---------- icons ---------- */
 const ICON_OPEN = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">';
 const iconSvg = (body) => `${ICON_OPEN}${body}</svg>`;
 
@@ -119,6 +136,7 @@ const ICONS = {
   download: iconSvg('<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>'),
   grid: iconSvg('<rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/>'),
   save: iconSvg('<path d="M5 3h12l2 2v16H5z"/><path d="M8 3v6h8V3M8 15h8"/>'),
+  parts: iconSvg('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1"/>'),
   generic: iconSvg('<circle cx="12" cy="12" r="8"/>'),
 };
 
@@ -137,7 +155,8 @@ function iconNode(key) {
   return span;
 }
 
-/* ---------- garage blueprint silhouettes ---------- */
+/* ---------- blueprints ---------- */
+const CAR_ART = (typeof window.NFSU2_CAR_ART === 'object' && window.NFSU2_CAR_ART) || {};
 const BLUEPRINT_OPEN = '<svg class="car-blueprint" viewBox="0 0 420 150" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">';
 const BLUEPRINT_GROUND = '<path d="M22 136h376" stroke-dasharray="3 7" opacity=".4"/><path d="M60 140v-7M360 140v-7" opacity=".5"/><path d="M210 18v104" stroke-dasharray="2 8" opacity=".2"/>';
 
@@ -188,7 +207,471 @@ function blueprintFor(name) {
   return BLUEPRINT_COUPE;
 }
 
-/* ---------- garage stat summary ---------- */
+function carArtFor(asset) {
+  const src = asset ? CAR_ART[asset] : null;
+  if (!src) return blueprintFor(asset);
+  return `<img class="car-art" src="${src}" alt="" draggable="false" decoding="async">`;
+}
+
+/* ---------- formatting helpers ---------- */
+function num(value) {
+  return Number(value).toLocaleString('en-US');
+}
+
+function b64(bytes) {
+  let out = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    out += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(out);
+}
+
+function unb64(text) {
+  const raw = atob(text);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+/* ---------- notifications ---------- */
+function say(text = '', tone = 'info') {
+  if (!text) return null;
+  const kinds = { err: 'err', out: 'warn', ok: 'ok', cmd: 'info', dim: 'info' };
+  const kind = kinds[tone] || 'info';
+  const toast = document.createElement('div');
+  toast.className = `toast toast--${kind}`;
+  const led = document.createElement('span');
+  led.className = 'toast__led';
+  led.setAttribute('aria-hidden', 'true');
+  const copy = document.createElement('span');
+  copy.className = 'toast__text';
+  copy.textContent = text;
+  toast.append(led, copy);
+  el.toasts.appendChild(toast);
+  while (el.toasts.children.length > 5) el.toasts.firstElementChild.remove();
+  const ttl = kind === 'err' ? 9000 : 4500;
+  setTimeout(() => toast.classList.add('is-out'), ttl - 300);
+  setTimeout(() => toast.remove(), ttl);
+  return toast;
+}
+
+/* =========================================================
+   loading
+   ========================================================= */
+function openLoad() {
+  el.loadModal.hidden = false;
+  el.dropzone.focus();
+}
+
+function closeLoad() {
+  el.loadModal.hidden = true;
+}
+
+async function loadFile(file) {
+  try {
+    const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    const isZip = head[0] === 0x50 && head[1] === 0x4b;
+    const isSave = head.length === 4 && N.MAGIC.every((b, i) => head[i] === b);
+    if (isZip) await loadZip(file);
+    else if (isSave) await loadProfile(file);
+    else throw new N.SaveError('not a career save or a zip archive');
+  } catch (err) {
+    say(err.message, 'err');
+  }
+}
+
+function applyProfileBytes(name, bytes) {
+  const save = new N.CareerSave(bytes);
+  resetState();
+  state.file = { name };
+  state.kind = 'profile';
+  state.original = bytes.slice();
+  state.save = save;
+  state.view = 'garage';
+  renderAll();
+  addRing({ name, kind: 'profile', bytes, driver: save.name });
+  say(`Loaded ${name}`, 'ok');
+  say('Bare profile — keep it at NFS Underground 2/<name>/<name>.', 'dim');
+}
+
+async function loadProfile(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  applyProfileBytes(file.name, bytes);
+}
+
+async function loadZip(file) {
+  const zip = await N.openZip(file);
+  const candidates = N.profileEntries(zip);
+  if (!candidates.length) throw new N.SaveError('no profile found (expected NFS Underground 2/<name>/<name>)');
+
+  const pick = candidates.length === 1 ? candidates[0] : await chooseCandidate(candidates);
+  if (!pick) { say('Cancelled', 'dim'); return; }
+
+  const bytes = await N.entryBytes(zip, pick);
+  const save = new N.CareerSave(bytes);
+
+  const folder = pick.name.slice(0, pick.name.lastIndexOf('/'));
+  const garageEntry = zip.entries.find((e) => e.name === `${folder}/GARAGE.DAT`);
+  let garage = null;
+  let garageBytes = null;
+  if (garageEntry) {
+    try {
+      garageBytes = await N.entryBytes(zip, garageEntry);
+      garage = N.readGarage(garageBytes);
+      if (garage) garage.paired = garage.fingerprint === N.garageFingerprint(bytes);
+    } catch (err) {
+      garage = { error: err.message };
+      garageBytes = null;
+    }
+  }
+
+  resetState();
+  state.file = file;
+  state.kind = 'zip';
+  state.zip = zip;
+  state.entry = pick;
+  state.garage = garage;
+  state.garageBytes = garageBytes;
+  state.garageOriginal = garageBytes ? garageBytes.slice() : null;
+  state.garageEntry = garageEntry ? garageEntry.name : null;
+  state.original = bytes.slice();
+  state.save = save;
+  state.view = 'garage';
+
+  renderAll();
+  addRing({ name: file.name, kind: 'zip', bytes, driver: save.name });
+  say(`Loaded ${file.name}`, 'ok');
+  say(`${zip.entries.length} entries · profile ${pick.name}`, 'dim');
+
+  const rename = pendingRename();
+  if (rename) {
+    say(`Driver "${save.name}" but the folder is "${pick.name.split('/').slice(-1)[0]}"`, 'out');
+    say(`Export renames it to ${rename.profile}`, 'out');
+  }
+  say('Export returns the same archive with only those bytes changed.', 'dim');
+}
+
+function chooseCandidate(candidates) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+
+    const card = document.createElement('div');
+    card.className = 'modal__card';
+
+    const head = document.createElement('header');
+    head.className = 'modal__head';
+    const title = document.createElement('h2');
+    title.className = 'modal__title';
+    title.textContent = 'Several profiles in this backup — choose one';
+    head.appendChild(title);
+
+    const row = document.createElement('div');
+    row.className = 'action-row';
+
+    const select = document.createElement('select');
+    select.className = 'hw-select mono';
+    select.style.maxWidth = 'none';
+    select.style.flex = '1';
+    for (const e of candidates) {
+      const opt = document.createElement('option');
+      opt.value = e.name;
+      opt.textContent = e.name;
+      select.appendChild(opt);
+    }
+
+    const open = document.createElement('button');
+    open.className = 'hw-btn hw-btn-amber';
+    open.textContent = 'Open';
+
+    const cancel = document.createElement('button');
+    cancel.className = 'hw-btn hw-btn-dark';
+    cancel.textContent = 'Cancel';
+
+    row.append(select, open, cancel);
+    card.append(head, row);
+    overlay.appendChild(card);
+
+    const close = (value) => {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve(value);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') close(null);
+      if (e.key === 'Enter' && document.activeElement === select) open.click();
+    };
+
+    open.addEventListener('click', () => {
+      close(candidates.find((e) => e.name === select.value) || null);
+    });
+    cancel.addEventListener('click', () => close(null));
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
+    document.addEventListener('keydown', onKey);
+
+    document.body.appendChild(overlay);
+    select.focus();
+  });
+}
+
+/* =========================================================
+   backup ring (local metadata + small profiles)
+   ========================================================= */
+function readRing() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RING_KEY) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRing(list) {
+  try {
+    localStorage.setItem(RING_KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    /* quota — drop the oldest entry and retry once */
+    try {
+      list.pop();
+      localStorage.setItem(RING_KEY, JSON.stringify(list));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function addRing({ name, kind, bytes, driver }) {
+  const list = readRing();
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    kind,
+    driver: driver || '',
+    size: bytes ? bytes.length : null,
+    at: Date.now(),
+    data: bytes && bytes.length <= RING_BYTES_LIMIT ? b64(bytes) : null,
+  };
+  list.unshift(entry);
+  while (list.length > RING_LIMIT) list.pop();
+  if (!writeRing(list)) say('Could not store the backup ring entry (storage full).', 'out');
+  renderRing();
+}
+
+function renderRing() {
+  const list = readRing();
+  el.ringToggle.textContent = `Backup · ${list.length} Entr${list.length === 1 ? 'y' : 'ies'} ▾`;
+  if (!list.length) {
+    const empty = document.createElement('div');
+    empty.className = 'ring-empty';
+    empty.textContent = 'No ring backups yet — the last 15 loads land here.';
+    el.ringList.replaceChildren(empty);
+    return;
+  }
+  const rows = list.map((entry) => {
+    const row = document.createElement('div');
+    row.className = 'ring-item';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'ring-item__name';
+    nameEl.textContent = `${entry.driver || 'unnamed'} — ${entry.name}`;
+
+    const meta = document.createElement('span');
+    meta.className = 'ring-item__meta';
+    meta.textContent = [
+      entry.kind,
+      entry.size ? `${num(entry.size)} B` : 'meta only',
+      new Date(entry.at).toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }),
+    ].join(' · ');
+
+    const action = document.createElement('button');
+    action.className = 'hw-btn hw-btn-dark hw-btn-xs';
+    action.type = 'button';
+    if (entry.data && entry.kind === 'profile') {
+      action.textContent = 'Restore';
+      action.addEventListener('click', () => {
+        try {
+          applyProfileBytes(entry.name, unb64(entry.data));
+          closeLoad();
+          say(`Restored ${entry.name} from the ring`, 'ok');
+        } catch (err) {
+          say(err.message, 'err');
+        }
+      });
+    } else {
+      action.textContent = 'Meta only';
+      action.disabled = true;
+    }
+
+    row.append(nameEl, meta, action);
+    return row;
+  });
+  el.ringList.replaceChildren(...rows);
+}
+
+/* =========================================================
+   snapshots / undo
+   ========================================================= */
+function snapshot() {
+  return {
+    profile: state.save ? b64(state.save.bytes) : null,
+    garage: state.garageBytes ? b64(state.garageBytes) : null,
+  };
+}
+
+function pushHistory() {
+  if (!state.save) return;
+  state.history.push(snapshot());
+  if (state.history.length > 30) state.history.shift();
+}
+
+function restoreSnapshot(snap) {
+  state.save = new N.CareerSave(unb64(snap.profile));
+  state.garageBytes = snap.garage ? unb64(snap.garage) : null;
+  refreshGarage();
+}
+
+function undo() {
+  if (!state.history.length) {
+    say('Nothing to undo.', 'dim');
+    return;
+  }
+  /* A focused number input fires `change` when its row is rebuilt. Blur it
+     first so the pending value settles before the snapshot is restored. */
+  blurActive();
+  const snap = state.history.pop();
+  try {
+    restoreSnapshot(snap);
+    state.edits = Math.max(0, state.edits - 1);
+    renderAll();
+    say('Undo', 'ok');
+  } catch (err) {
+    say(err.message, 'err');
+  }
+}
+
+function blurActive() {
+  const active = document.activeElement;
+  if (active && active !== document.body && typeof active.blur === 'function') active.blur();
+}
+
+function diffInfo() {
+  if (!state.save) return { profile: [], garage: [], dirty: false };
+  const profile = N.changedRanges(state.original, state.save.bytes);
+  const garage = state.garageBytes && state.garageOriginal
+    ? N.changedRanges(state.garageOriginal, state.garageBytes)
+    : [];
+  return { profile, garage, dirty: profile.length > 0 || garage.length > 0 };
+}
+
+/* =========================================================
+   chrome: top bar, session, diagnostics
+   ========================================================= */
+function setLed(node, ok) {
+  node.classList.remove('led--ok', 'led--bad');
+  node.classList.add(ok ? 'led--ok' : 'led--bad');
+}
+
+function syncTopbar() {
+  const save = state.save;
+  if (!save) {
+    el.telSave.textContent = 'NFS Underground 2 · no profile';
+    el.telDirty.hidden = true;
+    el.revert.disabled = true;
+    setLed(el.telLed, false);
+    el.telLed.classList.remove('led--bad');
+    el.telLed.classList.add('led--ok');
+    el.telLed.style.opacity = '0.35';
+    return;
+  }
+  el.telLed.style.opacity = '';
+  el.telSave.textContent = `NFS Underground 2 / ${save.name || 'unnamed'} · ${num(save.size)} B`;
+  const { dirty } = diffInfo();
+  const count = dirty ? Math.max(1, state.edits) : 0;
+  el.telDirty.hidden = !dirty;
+  el.telDirty.textContent = `• ${count} unsaved change${count === 1 ? '' : 's'}`;
+  el.revert.disabled = !dirty;
+}
+
+function syncSession() {
+  const save = state.save;
+  if (!save) {
+    el.sessionCard.hidden = true;
+    el.rosterCard.hidden = true;
+    el.idleCard.hidden = false;
+    return;
+  }
+  el.sessionCard.hidden = false;
+  el.rosterCard.hidden = false;
+  el.idleCard.hidden = true;
+
+  if (document.activeElement !== el.money) el.money.value = String(save.money);
+  if (document.activeElement !== el.name) el.name.value = save.name;
+
+  const pad = String(save.stage).padStart(2, '0');
+  el.stageValue.textContent = pad;
+  const stageLabel = N.STAGE_NAMES[save.stage] || 'unknown';
+  el.stageName.textContent = `${pad} · ${stageLabel.charAt(0).toUpperCase()}${stageLabel.slice(1)}`;
+  el.driverNote.textContent = `ASCII · ${save.name.length}/15 chars`;
+}
+
+function syncDiagnostics() {
+  const save = state.save;
+  if (!save) {
+    el.diagnostics.hidden = true;
+    return;
+  }
+  el.diagnostics.hidden = false;
+
+  const c = save.checksums();
+  const group = document.createElement('span');
+  group.className = 'led-group';
+  [['A', c.a], ['B', c.b], ['header', c.h]].forEach(([name, ok]) => {
+    const item = document.createElement('span');
+    item.className = `led-group__item ${ok ? 'is-ok' : 'is-bad'}`;
+    const led = document.createElement('span');
+    led.className = `led ${ok ? 'led--ok' : 'led--bad'}`;
+    led.setAttribute('aria-hidden', 'true');
+    item.append(led, document.createTextNode(`${name} ${ok ? 'ok' : 'BAD'}`));
+    group.appendChild(item);
+  });
+  el.diagChecksums.replaceChildren(group);
+
+  el.diagFile.textContent = `career save · ${num(save.size)} B · compat ${N.hex(save.compat, 3)}`;
+  el.diagBlocks.textContent = `A ${save.lenA} · B ${save.lenB}`;
+  el.diagEvents.textContent = `${save.events} active entries`;
+
+  const garage = state.garage;
+  if (garage && garage.version) {
+    const paired = garage.fingerprint === N.garageFingerprint(save.bytes);
+    const pairing = paired ? 'paired' : (state.garageBytes ? 're-links on export' : 'stale fingerprint');
+    el.diagGarage.textContent = `v${garage.version} · ${garage.count} × ${garage.recordLength} B · ${pairing}`;
+    el.diagGarage.style.color = paired ? '' : 'var(--warn)';
+  } else if (garage && garage.error) {
+    el.diagGarage.textContent = `unusable: ${garage.error}`;
+    el.diagGarage.style.color = 'var(--warn)';
+  } else {
+    el.diagGarage.textContent = 'no GARAGE.DAT in this save';
+    el.diagGarage.style.color = '';
+  }
+}
+
+/* =========================================================
+   roster
+   ========================================================= */
+function widebodyFor(carName) {
+  return carName ? WIDEBODY[carName] || null : null;
+}
+
+function currentWidebodyHash(index) {
+  const target = carTarget(index);
+  return target ? N.readVisualHashAt(target.bytes, target.base, 6) : 0;
+}
+
 function carStats(index) {
   const target = carTarget(index);
   if (!target) return null;
@@ -235,237 +718,9 @@ function statRow(key, label, value) {
   bar.appendChild(fill);
   const val = document.createElement('span');
   val.className = 'stat__value';
-  val.textContent = String(value);
+  val.textContent = String(value).padStart(3, '0');
   row.append(labelEl, bar, val);
   return row;
-}
-
-/* ---------- notifications ---------- */
-/* Small LCD modules: one LED, one message. Errors live longer than notes. */
-function say(text = '', tone = 'info') {
-  if (!text) return null;
-  const kinds = { err: 'err', out: 'warn', ok: 'ok', cmd: 'info', dim: 'info' };
-  const kind = kinds[tone] || 'info';
-  const toast = document.createElement('div');
-  toast.className = `toast toast--${kind}`;
-  const led = document.createElement('span');
-  led.className = 'toast__led';
-  led.setAttribute('aria-hidden', 'true');
-  const copy = document.createElement('span');
-  copy.className = 'toast__text';
-  copy.textContent = text;
-  toast.append(led, copy);
-  el.toasts.appendChild(toast);
-  while (el.toasts.children.length > 5) el.toasts.firstElementChild.remove();
-  const ttl = kind === 'err' ? 9000 : 4500;
-  setTimeout(() => toast.classList.add('is-out'), ttl - 300);
-  setTimeout(() => toast.remove(), ttl);
-  return toast;
-}
-
-/* ---------- loading ---------- */
-async function loadFile(file) {
-  try {
-    const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-    const isZip = head[0] === 0x50 && head[1] === 0x4b;
-    const isSave = head.length === 4 && N.MAGIC.every((b, i) => head[i] === b);
-    if (isZip) await loadZip(file);
-    else if (isSave) await loadProfile(file);
-    else throw new N.SaveError('not a career save or a zip archive');
-  } catch (err) {
-    say(err.message, 'err');
-  }
-}
-
-async function loadProfile(file) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const save = new N.CareerSave(bytes);
-  resetState();
-  state.file = file;
-  state.kind = 'profile';
-  state.original = bytes.slice();
-  state.save = save;
-  say(`Loaded ${file.name}`, 'ok');
-  renderReport();
-  showEditor(true);
-  say('');
-  say('Bare profile — keep the file at NFS Underground 2/<name>/<name>.', 'dim');
-}
-
-async function loadZip(file) {
-  const zip = await N.openZip(file);
-  const candidates = N.profileEntries(zip);
-  if (!candidates.length) throw new N.SaveError('no profile found (expected NFS Underground 2/<name>/<name>)');
-
-  const pick = candidates.length === 1 ? candidates[0] : await chooseCandidate(candidates);
-  if (!pick) { say('Cancelled', 'dim'); return; }
-
-  const bytes = await N.entryBytes(zip, pick);
-  const save = new N.CareerSave(bytes);
-
-  const folder = pick.name.slice(0, pick.name.lastIndexOf('/'));
-  const garageEntry = zip.entries.find((e) => e.name === `${folder}/GARAGE.DAT`);
-  let garage = null;
-  let garageBytes = null;
-  if (garageEntry) {
-    try {
-      garageBytes = await N.entryBytes(zip, garageEntry);
-      garage = N.readGarage(garageBytes);
-      if (garage) garage.paired = garage.fingerprint === N.garageFingerprint(bytes);
-    } catch (err) {
-      garage = { error: err.message };
-      garageBytes = null;
-    }
-  }
-
-  resetState();
-  state.file = file;
-  state.kind = 'zip';
-  state.zip = zip;
-  state.entry = pick;
-  state.garage = garage;
-  state.garageBytes = garageBytes;
-  state.garageOriginal = garageBytes ? garageBytes.slice() : null;
-  state.garageEntry = garageEntry ? garageEntry.name : null;
-  state.original = bytes.slice();
-  state.save = save;
-
-  say(`Loaded ${file.name}`, 'ok');
-  say(`${zip.entries.length} entries · profile ${pick.name}`, 'dim');
-  renderReport();
-  showEditor(true);
-  const rename = pendingRename();
-  if (rename) {
-    say(`Driver "${save.name}" but the folder is "${pick.name.split('/').slice(-1)[0]}"`, 'out');
-    say(`Export renames it to ${rename.profile}`, 'out');
-  }
-  say('');
-  say('Export returns the same archive with only those bytes changed.', 'dim');
-  say("Restore: Saves → Restore → pick the download → Keep this browser's.", 'dim');
-}
-
-function chooseCandidate(candidates) {
-  return new Promise((resolve) => {
-    const overlay = document.createElement('div');
-    overlay.className = 'modal';
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-
-    const card = document.createElement('div');
-    card.className = 'modal__card';
-
-    const title = document.createElement('p');
-    title.className = 'modal__title';
-    title.textContent = 'Several profiles in this backup — choose one';
-
-    const row = document.createElement('div');
-    row.className = 'modal__row';
-
-    const select = document.createElement('select');
-    select.className = 'pick';
-    for (const e of candidates) {
-      const opt = document.createElement('option');
-      opt.value = e.name;
-      opt.textContent = e.name;
-      select.appendChild(opt);
-    }
-
-    const open = document.createElement('button');
-    open.className = 'btn btn--primary';
-    open.textContent = 'open';
-
-    const cancel = document.createElement('button');
-    cancel.className = 'btn';
-    cancel.textContent = 'cancel';
-
-    row.append(select, open, cancel);
-    card.append(title, row);
-    overlay.appendChild(card);
-
-    const close = (value) => {
-      document.removeEventListener('keydown', onKey);
-      overlay.remove();
-      resolve(value);
-    };
-    const onKey = (e) => {
-      if (e.key === 'Escape') close(null);
-      if (e.key === 'Enter' && document.activeElement === select) open.click();
-    };
-
-    open.addEventListener('click', () => {
-      close(candidates.find((e) => e.name === select.value) || null);
-    });
-    cancel.addEventListener('click', () => close(null));
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(null); });
-    document.addEventListener('keydown', onKey);
-
-    document.body.appendChild(overlay);
-    select.focus();
-  });
-}
-
-/* ---------- report cards ---------- */
-const SPEC_STATES = {
-  'v--ok': 'is-ok',
-  'v--warn': 'is-warn',
-  'v--idle': 'is-idle',
-  'v--money': 'is-money',
-};
-
-function kvRow(label, value, cls = '') {
-  const row = document.createElement('div');
-  row.className = `spec ${SPEC_STATES[cls] || cls}`.trim();
-  const k = document.createElement('span');
-  k.className = 'spec__key';
-  k.textContent = label;
-  const v = document.createElement('span');
-  v.className = 'spec__value';
-  if (value instanceof Node) v.appendChild(value);
-  else v.textContent = value;
-  row.append(k, v);
-  return row;
-}
-
-function crcCell(c) {
-  const group = document.createElement('span');
-  group.className = 'led-group';
-  [['A', c.a], ['B', c.b], ['header', c.h]].forEach(([name, ok]) => {
-    const led = document.createElement('span');
-    led.className = `led ${ok ? 'is-ok' : 'is-bad'}`;
-    led.textContent = `${name} ${ok ? 'ok' : 'BAD'}`;
-    group.appendChild(led);
-  });
-  return group;
-}
-
-/* The profile lives at <parent>/<driver>/<driver>, so renaming the driver has to
-   move the zip entries too - otherwise the site keeps listing the old profile. */
-function pendingRename() {
-  if (state.kind !== 'zip' || !state.entry || !state.save) return null;
-  const path = state.entry.name;
-  const last = path.lastIndexOf('/');
-  const folder = path.slice(0, last);
-  const current = path.slice(last + 1);
-  const name = state.save.name;
-  if (!name || name === current) return null;
-  const parent = folder.slice(0, Math.max(0, folder.lastIndexOf('/')));
-  const base = parent ? `${parent}/` : '';
-  return {
-    name,
-    profile: `${base}${name}/${name}`,
-    garage: state.garageEntry ? `${base}${name}/GARAGE.DAT` : null,
-  };
-}
-
-/* Every entry that carries the profile name as a path segment (or a
-   "<name>.txt" basename) has to move too: the game's profile folder, plus the
-   mod's endless-career folder and carlot file, which are keyed by the same name. */
-function renamePath(path, from, to) {
-  return path.split('/').map((segment) => {
-    if (segment === from) return to;
-    if (segment.startsWith(`${from}.`)) return `${to}${segment.slice(from.length)}`;
-    return segment;
-  }).join('/');
 }
 
 function carState(slot) {
@@ -475,8 +730,6 @@ function carState(slot) {
   return 'owned';
 }
 
-/* Slots 1-5 live in the career save, 6-25 in GARAGE.DAT. The record shape is the
-   same, so the readers are shared and only the base differs. */
 function isGarageSlot(index) {
   return index >= N.GARAGE_FIRST_SLOT;
 }
@@ -509,20 +762,19 @@ function carUnlock(index) {
   return state.save ? N.readUnlockAt(state.save.bytes, N.careerBase(index)) : null;
 }
 
-function carDetail(index) {  if (isGarageSlot(index)) {
+function carDetail(index) {
+  if (isGarageSlot(index)) {
     return state.garageBytes ? N.readDetailAt(state.garageBytes, N.garageBase(index)) : null;
   }
   return state.save ? state.save.slotDetail(index) : null;
 }
 
-/* Every slot in the file: the five career records plus whatever GARAGE.DAT holds. */
 function allSlots() {
   const career = state.save ? state.save.slots() : [];
   const garage = state.garage && state.garage.slots ? state.garage.slots : [];
   return career.concat(garage);
 }
 
-/** Live byte buffer + payload base for a slot, whichever file it lives in. */
 function carTarget(index) {
   if (isGarageSlot(index)) {
     if (!state.garageBytes) return null;
@@ -532,8 +784,6 @@ function carTarget(index) {
   return { index, bytes: state.save.bytes, base: N.careerBase(index), garage: false };
 }
 
-/* GARAGE.DAT is parsed at load; re-read it after a write so the table shows the
-   new car order. */
 function refreshGarage() {
   if (!state.garageBytes || !state.garage) return;
   const parsed = N.readGarage(state.garageBytes);
@@ -542,47 +792,57 @@ function refreshGarage() {
   state.garage = parsed;
 }
 
+function visibleSlots() {
+  const all = allSlots();
+  if (state.filter === 'career') return all.filter((slot) => slot.index <= 5);
+  return all;
+}
+
 function carCard(slot) {
+  const used = slot.used;
   const status = carState(slot);
-  const label = slot.used ? N.carLabel(slot.carType) : null;
-  const asset = slot.used ? N.carName(slot.carType) : null;
+  const label = used ? N.carLabel(slot.carType) : null;
+  const asset = used ? N.carName(slot.carType) : null;
+
   const card = document.createElement('article');
-  card.className = slot.used ? 'car-card' : 'car-card car-card--empty';
-  if (slot.used) {
+  card.className = used ? 'car-card' : 'car-card car-card--empty';
+  if (used) {
     card.dataset.slot = String(slot.index);
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', `Tune ${label || 'car'} in bay ${slot.index}`);
+    card.setAttribute('aria-label', `Open tune for ${label || 'car'} in slot ${slot.index}`);
     card.title = `${asset || 'unknown car'} · ${N.hex(slot.carType, 8)} · key ${N.hex(slot.carKey, 8)}`;
   }
 
   const top = document.createElement('div');
   top.className = 'car-card__top';
-  const num = document.createElement('span');
-  num.className = 'car-card__slot';
-  num.textContent = String(slot.index).padStart(2, '0');
+  const numEl = document.createElement('span');
+  numEl.className = 'car-card__slot';
+  numEl.textContent = `Slot ${String(slot.index).padStart(2, '0')}`;
   const stateEl = document.createElement('span');
   stateEl.className = `car-card__state ${status === 'owned' ? 'is-owned' : status === 'empty' ? 'is-empty' : 'is-warn'}`;
   stateEl.textContent = status;
-  top.append(num, stateEl);
+  top.append(numEl, stateEl);
 
   const art = document.createElement('div');
   art.className = 'car-card__art';
-  art.innerHTML = slot.used ? blueprintFor(asset) : BLUEPRINT_EMPTY;
+  art.innerHTML = used ? carArtFor(asset) : BLUEPRINT_EMPTY;
 
   const name = document.createElement('div');
   name.className = 'car-card__name';
-  name.textContent = slot.used ? (label || 'Unknown Vehicle') : 'Empty Bay';
+  name.textContent = used ? (label || 'Unknown Vehicle') : 'Empty Bay';
+
   const assetEl = document.createElement('div');
   assetEl.className = 'car-card__asset';
-  assetEl.textContent = slot.used ? (asset || 'Hash Not In Car Table') : 'No Car In This Slot';
+  assetEl.textContent = used ? (asset || 'Hash not in car table') : 'No car in this slot';
 
   card.append(top, art, name, assetEl);
 
-  if (!slot.used) {
+  if (!used) {
     const foot = document.createElement('div');
     foot.className = 'car-card__foot';
-    foot.textContent = 'Empty Bay';
+    const scope = slot.index <= 5 ? 'Career' : 'Garage';
+    foot.textContent = `Slot ${String(slot.index).padStart(2, '0')} · Empty ${scope} Slot`;
     card.appendChild(foot);
     return card;
   }
@@ -600,296 +860,109 @@ function carCard(slot) {
   }
 
   const detail = carDetail(slot.index);
-  const foot = document.createElement('div');
-  foot.className = 'car-card__foot';
   const widebody = widebodyFor(asset);
   const currentKit = widebody && widebody.kits.find((kit) => kit.hash === currentWidebodyHash(slot.index));
   const summary = (detail
     ? `${detail.parts}/170 Parts · ${detail.uniques}/9 Uniques`
     : 'No Record') + (currentKit ? ` · ${currentKit.name} Widebody` : '');
-  foot.append(
-    tuneNode('span', '', summary),
-    tuneNode('span', 'car-card__go', 'Open Tune'),
-  );
+
+  const foot = document.createElement('div');
+  foot.className = 'car-card__foot';
+  const summaryEl = document.createElement('span');
+  summaryEl.className = 'car-card__summary';
+  summaryEl.textContent = summary;
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'hw-btn hw-btn-amber car-card__open';
+  open.textContent = 'Open Tune →';
+  open.addEventListener('click', (event) => {
+    event.stopPropagation();
+    openWorkbench(slot.index);
+  });
+  foot.append(summaryEl, open);
   card.appendChild(foot);
   return card;
 }
 
-function groupRow(label) {
-  const div = document.createElement('div');
-  div.className = 'group';
-  div.textContent = label;
-  return div;
-}
-
-function toggleRow(label, expandable) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'empty-latch';
-  if (expandable) button.dataset.toggleEmpty = '1';
-  button.textContent = label;
-  return button;
-}
-
-/* "9-25" / "9, 11-13" — keeps the empty tail on one line. */
-function rangeLabel(nums) {
-  if (!nums.length) return '';
-  const parts = [];
-  let start = nums[0];
-  let prev = nums[0];
-  for (let i = 1; i < nums.length; i++) {
-    if (nums[i] === prev + 1) {
-      prev = nums[i];
-      continue;
-    }
-    parts.push(start === prev ? `${start}` : `${start}-${prev}`);
-    start = prev = nums[i];
-  }
-  parts.push(start === prev ? `${start}` : `${start}-${prev}`);
-  return parts.join(', ');
-}
-
-function renderReport() {
+function renderRoster() {
   const save = state.save;
   if (!save) {
-    el.report.hidden = true;
-    if (state.view === 'tuning') renderTuning();
+    el.carsBody.replaceChildren();
     return;
   }
-  el.report.hidden = state.view !== 'editor';
-
-  const isZip = state.kind === 'zip';
-  const rename = pendingRename();
-  el.reportTitle.textContent = isZip ? (rename ? rename.profile : state.entry.name) : state.file.name;
-  el.reportMeta.textContent = isZip
-    ? `backup · ${state.zip.entries.length} entries${rename ? ' · renames on export' : ''}`
-    : 'bare profile';
-
-  const c = save.checksums();
-  const ok = c.a && c.b && c.h;
   const career = save.slots();
-  const garage = state.garage;
-  const garageSlots = garage && garage.slots ? garage.slots : [];
+  const garageSlots = state.garage && state.garage.slots ? state.garage.slots : [];
   const all = career.concat(garageSlots);
   const careerUsed = career.filter((s) => s.used).length;
   const garageUsed = garageSlots.filter((s) => s.used).length;
   const used = careerUsed + garageUsed;
 
-  const rows = [
-    kvRow('file', `career save · ${save.size.toLocaleString('en-US')} B · compat ${N.hex(save.compat, 3)}`),
-    kvRow('blocks', `A ${save.lenA} · B ${save.lenB}`),
-    kvRow('checksums', crcCell(c), ok ? 'v--ok' : 'v--warn'),
-    kvRow('driver', save.name || '(empty)'),
-    kvRow('stage', `${save.stage} · ${N.STAGE_NAMES[save.stage] || 'unknown'}`),
-    kvRow('progress', `${save.stages().filter(Boolean).length} / ${save.stages().length} stages complete`),
-    kvRow('money', N.moneyText(save.money), 'v--money'),
-    kvRow('events', `${save.events} active entries`),
-    kvRow('cars', garageSlots.length
-      ? `${used} / ${all.length} in use · ${careerUsed} career · ${garageUsed} garage`
-      : `${careerUsed} / ${career.length} in use`),
-  ];
+  el.carsHead.textContent = `Cars · ${used} Of ${all.length} In Use`;
+  el.carsCounts.textContent = `${careerUsed} Career · ${garageUsed} Garage`;
 
-  if (garage && garage.version) {
-    const shape = `${garage.count} × ${garage.recordLength} B`;
-    const paired = garage.fingerprint === N.garageFingerprint(save.bytes);
-    const pairing = paired ? 'paired' : (state.garageBytes ? 're-links on export' : 'stale fingerprint');
-    rows.push(kvRow('garage', `v${garage.version} · ${shape} · ${pairing}`, paired ? '' : 'v--warn'));
-  } else if (garage && garage.error) {
-    rows.push(kvRow('garage', `unusable: ${garage.error}`, 'v--warn'));
-  } else {
-    rows.push(kvRow('garage', 'no GARAGE.DAT in this save', 'v--idle'));
+  el.filterCareer.classList.toggle('is-active', state.filter === 'career');
+  el.filterAll.classList.toggle('is-active', state.filter === 'all');
+  el.filterCareer.setAttribute('aria-pressed', state.filter === 'career' ? 'true' : 'false');
+  el.filterAll.setAttribute('aria-pressed', state.filter === 'all' ? 'true' : 'false');
+
+  const slots = visibleSlots();
+  el.carsBody.replaceChildren(...slots.map(carCard));
+}
+
+/* =========================================================
+   workbench rendering
+   ========================================================= */
+function tuningSlots() {
+  return allSlots().filter((slot) => slot.used);
+}
+
+function selectedSlot() {
+  return tuningSlots().find((slot) => slot.index === state.tuneCar) || null;
+}
+
+function ensureTuneCar() {
+  const slots = tuningSlots();
+  if (!slots.length) {
+    state.tuneCar = null;
+    return false;
   }
-
-  el.kvBody.replaceChildren(...rows);
-
-  el.carsHead.textContent = garageSlots.length
-    ? `Cars · ${used} of ${all.length} in use`
-    : `Cars · ${careerUsed} of ${career.length} in use`;
-
-  const body = [];
-
-  const addGroup = (label, list) => {
-    body.push(groupRow(label));
-    const empty = list.filter((s) => !s.used);
-    const grid = document.createElement('div');
-    grid.className = 'car-grid';
-    for (const slot of list) {
-      if (slot.used) grid.appendChild(carCard(slot));
-    }
-    if (state.showEmpty) {
-      for (const slot of empty) grid.appendChild(carCard(slot));
-    }
-    body.push(grid);
-    if (!empty.length) return;
-    body.push(toggleRow(
-      state.showEmpty
-        ? `Hide ${empty.length} Empty Bay${empty.length === 1 ? '' : 's'}`
-        : `Show ${empty.length} Empty Bay${empty.length === 1 ? '' : 's'} · Slots ${rangeLabel(empty.map((s) => s.index))}`,
-      true,
-    ));
-  };
-
-  addGroup(`career save · slots 1-${career.length}`, career);
-  if (garageSlots.length) {
-    addGroup(
-      `garage file · slots ${N.GARAGE_FIRST_SLOT}-${N.GARAGE_FIRST_SLOT + garageSlots.length - 1}`,
-      garageSlots,
-    );
+  if (!state.tuneCar || !slots.some((slot) => slot.index === state.tuneCar)) {
+    state.tuneCar = slots[0].index;
   }
-  el.carsBody.replaceChildren(...body);
+  if (!(state.tuneEvent >= 0 && state.tuneEvent < N.SETUP_COUNT)) state.tuneEvent = 0;
+  return true;
 }
 
-/* ---------- editor ---------- */
-function updateDrop() {
-  const on = !!state.save;
-  el.drop.classList.toggle('is-compact', on);
-  el.dropText.textContent = on
-    ? 'Load another profile or backup'
-    : 'Load a career profile or a full backup';
-  el.dropHint.textContent = on ? 'Click to browse — profile or .zip' : 'Click to browse — profile or .zip';
-  el.dropHint.hidden = false;
-}
-
-/* The garage and the tune bench are separate views; a car card opens the
-   bench, and its back button returns to the garage. */
-function applyView() {
-  updateDrop();
-  const ready = !!state.save;
-  el.report.hidden = !(ready && state.view === 'editor');
-  el.editor.hidden = !(ready && state.view === 'editor');
-  el.tuning.hidden = state.view !== 'tuning';
-  if (state.view === 'tuning') renderTuning();
-}
-
-function setView(view) {
-  state.view = view === 'tuning' ? 'tuning' : 'editor';
-  applyView();
-}
-
-function openTuning(index) {
+function openWorkbench(index) {
   state.tuneCar = index;
   state.tuneEvent = 0;
-  setView('tuning');
+  state.view = 'workbench';
+  renderAll();
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
 }
 
-/* The stage is a small digital display with two physical step buttons. */
-function syncStageScreen() {
-  const value = Math.max(0, Math.min(6, Number(el.stage.value) || 0));
-  if (el.stageValue) el.stageValue.textContent = String(value).padStart(2, '0');
-  if (el.stageName) el.stageName.textContent = N.STAGE_SHORT[value] || '';
-}
-
-function showEditor(on) {
-  if (on) {
-    const save = state.save;
-    el.money.value = String(save.money);
-    el.name.value = save.name;
-    el.stage.value = String(save.stage);
-    for (const input of [el.money, el.name, el.stage]) input.classList.remove('is-dirty');
-    syncStageScreen();
-    updateStatus();
-  }
-  applyView();
-}
-
-function updateStatus() {
-  const save = state.save;
-  if (!save) {
-    el.statusFile.textContent = 'No file loaded';
-    el.statusCrc.textContent = 'CRC —';
-    el.statusCrc.className = 'status__item';
-    el.pending.textContent = '';
+function syncWorkbenchHeader() {
+  const slot = selectedSlot();
+  if (!slot) {
+    el.wbMeta.textContent = 'no car selected';
+    el.carSelect.replaceChildren();
     return;
   }
-  const label = state.kind === 'zip' ? state.entry.name : state.file.name;
-  const c = save.checksums();
-  const ok = c.a && c.b && c.h;
-  el.statusFile.textContent = label;
-  el.statusCrc.textContent = ok ? 'CRC ok' : 'CRC BAD';
-  el.statusCrc.className = `status__item ${ok ? 'is-ok' : 'is-bad'}`;
+  const target = carTarget(slot.index);
+  const where = isGarageSlot(slot.index) ? 'GARAGE.DAT' : 'career save';
+  const handle = target ? N.slotHandle(target.bytes, target.base) : 0;
+  el.wbMeta.textContent = `Bay ${slot.index} · ${where} · handle ${N.hex(handle, 8)}`;
 
-  const ranges = N.changedRanges(state.original, save.bytes);
-  const total = ranges.reduce((n, [s, e]) => n + (e - s), 0);
-  const garageChanged = state.garageBytes && state.garageOriginal
-    ? N.changedRanges(state.garageOriginal, state.garageBytes).reduce((n, [s, e]) => n + (e - s), 0)
-    : 0;
-  const bits = [];
-  if (total) bits.push(`${total} B in the save · ${ranges.map(([s, e]) => `${N.hex(s, 5)}+${e - s}`).join(' ')}`);
-  if (garageChanged) bits.push(`${garageChanged} B in GARAGE.DAT`);
-  el.pending.textContent = bits.length ? bits.join(' · ') : 'No changes';
-}
-
-function resetState() {
-  state.file = null;
-  state.kind = null;
-  state.zip = null;
-  state.entry = null;
-  state.garage = null;
-  state.garageBytes = null;
-  state.garageOriginal = null;
-  state.garageEntry = null;
-  state.original = null;
-  state.save = null;
-  state.showEmpty = false;
-  state.view = 'editor';
-  state.tuneCar = null;
-  state.tuneEvent = 0;
-}
-
-function commit(label, apply, opts = {}) {
-  const save = state.save;
-  if (!save) return false;
-  try {
-    apply(save);
-    save.fixChecksums();
-    const c = save.checksums();
-    if (!(c.a && c.b && c.h)) throw new N.SaveError('checksums failed to settle');
-    const ranges = N.changedRanges(state.original, save.bytes);
-    const total = ranges.reduce((n, [s, e]) => n + (e - s), 0);
-
-    const carsIntact = sameRegion(state.original, save.bytes, CAR_RECORDS);
-    const fpIntact = state.garage && state.garage.fingerprint !== undefined
-      ? N.garageFingerprint(save.bytes) === state.garage.fingerprint
-      : null;
-
-    say(label, 'ok');
-    say(`Checksums settled · ${N.crcText(c)}`, 'dim');
-    if (opts.car) {
-      const relink = state.garageBytes ? ' · garage fingerprint re-links on export' : '';
-      say(`Car record written${relink}`, 'dim');
-    } else if (carsIntact) {
-      say(
-        `Cars untouched · 0x5868..0x8022`
-        + (fpIntact === null ? '' : ` · garage ${fpIntact ? 'still paired' : 'FINGERPRINT CHANGED'}`),
-        'dim',
-      );
-    } else {
-      say('CARS CHANGED unexpectedly — do not export this file', 'err');
-    }
-    if (total) say(`${total} B differ from the file you loaded`, 'dim');
-    renderReport();
-    updateStatus();
-    if (opts.rerenderTuning !== false && state.view === 'tuning') renderTuning();
-    return true;
-  } catch (err) {
-    say(err.message, 'err');
-    return false;
-  }
-}
-
-/* ---------- tuning ---------- */
-function bytesToHex(bytes) {
-  let out = '';
-  for (const b of bytes) out += b.toString(16).padStart(2, '0');
-  return out;
-}
-
-function hexToBytes(hex) {
-  const out = new Uint8Array(hex.length >> 1);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
-  return out;
+  const slots = tuningSlots();
+  const options = slots.map((optionSlot) => {
+    const o = document.createElement('option');
+    o.value = String(optionSlot.index);
+    o.textContent = `${String(optionSlot.index).padStart(2, '0')} · ${N.carLabel(optionSlot.carType) || 'unknown'}`;
+    return o;
+  });
+  el.carSelect.replaceChildren(...options);
+  el.carSelect.value = String(slot.index);
 }
 
 function tuneNode(tag, cls, text) {
@@ -900,7 +973,7 @@ function tuneNode(tag, cls, text) {
 }
 
 function tuneButton(act, text, title, variant = '', iconKey = '') {
-  const button = tuneNode('button', `btn btn--compact${variant ? ` ${variant}` : ''}`);
+  const button = tuneNode('button', `hw-btn ${variant || 'hw-btn-dark'} hw-btn-xs`);
   button.type = 'button';
   button.dataset.tuneAct = act;
   if (title) button.title = title;
@@ -909,33 +982,178 @@ function tuneButton(act, text, title, variant = '', iconKey = '') {
   return button;
 }
 
-/* One named byte in a 41-byte setup: fader + exact LCD entry. */
-function tuneControl(index, label, value, iconKey = 'generic') {
-  const wrap = tuneNode('label', 'tune-field');
-  const name = tuneNode('span', 'tune-field__name');
-  name.title = label;
-  name.append(iconNode(iconKey), tuneNode('span', 'tune-field__text', label));
-  const track = tuneNode('span', 'tune-field__track');
+function renderWorkbench() {
+  const save = state.save;
+  if (!save) { state.view = 'garage'; applyView(); return; }
+
+  const slots = tuningSlots();
+  if (!slots.length) {
+    el.wbDyno.replaceChildren(tuneNode('p', 'parts-empty', 'This save has no cars in use.'));
+    el.wbMeta.textContent = 'no car selected';
+    el.carSelect.replaceChildren();
+    return;
+  }
+
+  ensureTuneCar();
+  syncWorkbenchHeader();
+
+  renderDyno();
+  renderParts();
+}
+
+function renderDyno() {
+  const body = el.wbDyno;
+  body.replaceChildren();
+
+  const slot = selectedSlot();
+  const tune = slot ? carTune(slot.index) : null;
+  if (!slot || !tune) {
+    body.appendChild(tuneNode('p', 'parts-empty', 'This car has no readable tuning record.'));
+    return;
+  }
+
+  const setup = tune.setups[state.tuneEvent];
+  const bytes = setup.bytes;
+
+  /* ---- hero: car art + event / preset rack ---- */
+  const hero = tuneNode('div', 'wb-hero');
+  const art = tuneNode('div', 'wb-hero__art');
+  art.innerHTML = carArtFor(N.carName(slot.carType));
+  const caption = tuneNode('div', 'wb-hero__caption');
+  caption.append(
+    tuneNode('span', 'wb-hero__name', N.carLabel(slot.carType) || 'Unknown Vehicle'),
+    tuneNode('span', 'wb-hero__asset', N.carName(slot.carType) || 'hash not in car table'),
+  );
+  art.appendChild(caption);
+  hero.appendChild(art);
+
+  const rack = tuneNode('div', 'wb-hero__rack');
+
+  const eventRow = tuneNode('div', 'toolbar-row');
+  eventRow.appendChild(tuneNode('span', 'toolbar-label', 'Event'));
+  const eventStrip = tuneNode('div', 'event-strip');
+  N.SETUP_NAMES.forEach((name, index) => {
+    const eventSetup = tune.setups[index].bytes;
+    const modified = eventSetup.some((value) => value !== N.NEUTRAL_BYTE);
+    const button = tuneNode('button', `hw-btn hw-btn-dark event-btn${index === state.tuneEvent ? ' is-active' : ''}${modified ? ' is-dirty' : ''}`, name);
+    button.type = 'button';
+    button.dataset.tuneEvent = String(index);
+    button.setAttribute('aria-pressed', index === state.tuneEvent ? 'true' : 'false');
+    button.title = modified ? `${name} differs from stock (100)` : `${name} is stock (100)`;
+    const led = tuneNode('span', 'led');
+    led.setAttribute('aria-hidden', 'true');
+    button.appendChild(led);
+    eventStrip.appendChild(button);
+  });
+  eventRow.appendChild(eventStrip);
+  rack.appendChild(eventRow);
+
+  const presetRow = tuneNode('div', 'wb-hero__presets');
+  const presetSelect = document.createElement('select');
+  presetSelect.className = 'hw-select mono';
+  presetSelect.id = 'tune-preset';
+  const names = Object.keys(state.tunes);
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = names.length ? 'Load Preset…' : 'No Presets Yet';
+  presetSelect.appendChild(none);
+  for (const name of names) {
+    const option = document.createElement('option');
+    option.value = name;
+    option.textContent = name;
+    presetSelect.appendChild(option);
+  }
+  presetSelect.disabled = names.length === 0;
+  presetRow.append(
+    presetSelect,
+    tuneButton('tune-save', 'Save Preset', 'Store this car’s tuning block in this browser', '', 'save'),
+  );
+  const rawButton = tuneNode('button', 'hw-btn hw-btn-dark hw-btn-xs', state.rawOpen ? 'Raw Hex ▴' : 'Raw Hex ▾');
+  rawButton.type = 'button';
+  rawButton.dataset.rawToggle = '1';
+  rawButton.setAttribute('aria-expanded', state.rawOpen ? 'true' : 'false');
+  presetRow.appendChild(rawButton);
+  rack.appendChild(presetRow);
+
+  const bulk = tuneNode('div', 'toolbar-row wb-hero__bulk');
+  bulk.append(
+    tuneButton('event-stock', 'Stock Setup', 'All 41 bytes of this event to 100', '', 'reset'),
+    tuneButton('event-max', 'Max Curve', 'ECU and turbo points of this event to 200', '', 'curve'),
+    tuneButton('event-ramp', 'Ramp Curve', 'ECU and turbo rise from 100 to 200 across the 9 points', '', 'curve'),
+    tuneButton('event-copy-all', 'Copy To All Events', "Write this event's 41 bytes into all five setups", '', 'copy'),
+  );
+  rack.appendChild(bulk);
+  hero.appendChild(rack);
+  body.appendChild(hero);
+
+  /* raw drawer */
+  const rawDrawer = tuneNode('div', 'raw-drawer');
+  rawDrawer.hidden = !state.rawOpen;
+  const raw = tuneNode('code', 'tune-raw', bytes.map((b) => b.toString(16).padStart(2, '0')).join(' '));
+  raw.id = 'tune-raw';
+  raw.title = `Car record +0x354 + ${state.tuneEvent} * ${N.SETUP_SIZE}`;
+  rawDrawer.appendChild(raw);
+  body.appendChild(rawDrawer);
+
+  /* side-by-side cockpit */
+  const grid = tuneNode('div', 'dyno-grid');
+  const left = tuneNode('div', 'dyno-left');
+
+  for (const group of N.TUNE_GROUPS) {
+    const fields = N.TUNE_FIELDS.filter((field) => field.group === group.key);
+    if (!fields.length) continue;
+    const icon = GROUP_ICON[group.key] || 'generic';
+    const section = document.createElement('details');
+    section.className = 'hw-section';
+    section.open = true;
+    const summary = document.createElement('summary');
+    summary.append(iconNode(icon), tuneNode('span', '', group.label));
+    section.appendChild(summary);
+    const sectionBody = tuneNode('div', 'hw-section__body');
+    for (const field of fields) {
+      sectionBody.appendChild(tuneControl(field.index, field.label, bytes[field.index]));
+    }
+    section.appendChild(sectionBody);
+    left.appendChild(section);
+  }
+  grid.appendChild(left);
+
+  const right = tuneNode('aside', 'dyno-right');
+  for (const curve of N.TUNE_CURVES) {
+    const values = [];
+    for (let i = 0; i < N.CURVE_POINTS; i++) values.push(bytes[curve.offset + i]);
+    right.appendChild(tuneCurve(curve, values, curve.key === 'ecu' ? 'ecu' : 'turbo'));
+  }
+  grid.appendChild(right);
+  body.appendChild(grid);
+}
+
+function tuneControl(index, label, value) {
+  const wrap = tuneNode('label', 'slider-row');
+  const name = tuneNode('span', 'slider-row__label', label);
+  name.title = `${label} — double-click to reset to ${N.NEUTRAL_BYTE}`;
+  name.dataset.resetIndex = String(index);
+
   const range = document.createElement('input');
   range.type = 'range';
   range.min = '0';
   range.max = String(N.MAX_TUNE_BYTE);
   range.step = '1';
   range.value = String(value);
-  range.className = 'tune-range';
   range.dataset.tuneIndex = String(index);
   range.setAttribute('aria-label', label);
-  track.appendChild(range);
+
   const number = document.createElement('input');
   number.type = 'number';
   number.min = '0';
   number.max = String(N.MAX_TUNE_BYTE);
   number.step = '1';
   number.value = String(value);
-  number.className = 'tune-num';
+  number.className = 'slider-row__num';
   number.dataset.tuneIndex = String(index);
-  number.setAttribute('aria-label', `${label} byte`);
-  wrap.append(name, track, number);
+  number.setAttribute('aria-label', `${label} value`);
+
+  wrap.append(name, range, number);
   return wrap;
 }
 
@@ -943,19 +1161,27 @@ function tuneControl(index, label, value, iconKey = 'generic') {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function tuneCurve(curve, values, iconKey) {
-  const rack = tuneNode('section', 'rack rack--curve');
-  const title = tuneNode('h3', 'rack__title');
-  title.append(iconNode(iconKey), tuneNode('span', '', curve.label));
-  rack.appendChild(title);
-
-  const box = tuneNode('div', 'curve');
+  const box = tuneNode('section', 'curve-box');
   box.dataset.curveOffset = String(curve.offset);
+
+  const head = tuneNode('div', 'curve-box__head');
+  const title = tuneNode('div', 'curve-box__title');
+  title.append(iconNode(iconKey), tuneNode('span', '', curve.label));
+  const patterns = tuneNode('div', 'curve-patterns');
+  for (const [pattern, label] of [['stock', 'Stock 100'], ['ramp', 'Ramp'], ['flat', 'Flat 200']]) {
+    const button = tuneNode('button', 'hw-btn hw-btn-dark hw-btn-xs', label);
+    button.type = 'button';
+    button.dataset.curvePattern = pattern;
+    patterns.appendChild(button);
+  }
+  head.append(title, patterns);
+  box.appendChild(head);
 
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 360 170');
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', `${curve.label} graph`);
-  svg.classList.add('curve__svg');
+  svg.classList.add('curve-svg');
 
   const left = 28;
   const right = 14;
@@ -987,8 +1213,8 @@ function tuneCurve(curve, values, iconKey) {
   const line = svgEl('polyline', {}, 'curve__line');
   svg.append(area, line);
 
-  const handles = [];
   const dots = [];
+  const handles = [];
   for (let i = 0; i < N.CURVE_POINTS; i++) {
     const group = svgEl('g', {}, 'curve__handle');
     group.dataset.point = String(i);
@@ -1006,21 +1232,20 @@ function tuneCurve(curve, values, iconKey) {
   for (let i = 0; i < N.CURVE_POINTS; i++) {
     const cell = tuneNode('label', 'curve__cell');
     cell.appendChild(tuneNode('span', 'curve__cell-label', String(i + 1)));
-    const num = document.createElement('input');
-    num.type = 'number';
-    num.min = '0';
-    num.max = String(N.MAX_TUNE_BYTE);
-    num.step = '1';
-    num.value = String(values[i]);
-    num.className = 'curve__num';
-    num.dataset.curveByte = String(curve.offset + i);
-    num.setAttribute('aria-label', `${curve.label} point ${i + 1}`);
-    cell.appendChild(num);
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.max = String(N.MAX_TUNE_BYTE);
+    input.step = '1';
+    input.value = String(values[i]);
+    input.className = 'curve__num';
+    input.dataset.curveByte = String(curve.offset + i);
+    input.setAttribute('aria-label', `${curve.label} point ${i + 1}`);
+    cell.appendChild(input);
     valuesRow.appendChild(cell);
-    inputs.push(num);
+    inputs.push(input);
   }
   box.appendChild(valuesRow);
-  rack.appendChild(box);
 
   const render = () => {
     line.setAttribute('points', values.map((v, i) => `${x(i)},${y(v)}`).join(' '));
@@ -1029,11 +1254,14 @@ function tuneCurve(curve, values, iconKey) {
       .join(' ');
     area.setAttribute('d', `${path} L${x(N.CURVE_POINTS - 1)},${top + h} L${x(0)},${top + h} Z`);
     dots.forEach((dot, i) => {
-      dot.setAttribute('cx', x(i));
-      dot.setAttribute('cy', y(values[i]));
+      dot.setAttribute('cx', 0);
+      dot.setAttribute('cy', 0);
     });
-    inputs.forEach((num, i) => {
-      if (Number(num.value) !== values[i]) num.value = String(values[i]);
+    handles.forEach((group, i) => {
+      group.setAttribute('transform', `translate(${x(i)},${y(values[i])})`);
+    });
+    inputs.forEach((input, i) => {
+      if (Number(input.value) !== values[i]) input.value = String(values[i]);
     });
   };
 
@@ -1044,7 +1272,7 @@ function tuneCurve(curve, values, iconKey) {
 
   const commitPoint = (i) => {
     const done = commitTuneField(curve.offset + i, values[i]);
-    if (!done) renderTuning();
+    if (!done) renderDyno();
   };
 
   svg.addEventListener('pointerdown', (event) => {
@@ -1073,287 +1301,252 @@ function tuneCurve(curve, values, iconKey) {
     window.addEventListener('pointerup', up, { once: true });
   });
 
-  inputs.forEach((num, i) => {
-    num.addEventListener('input', () => {
-      if (num.value === '') return;
-      setPoint(i, num.value);
+  svg.addEventListener('dblclick', (event) => {
+    const handle = event.target.closest('.curve__handle');
+    if (!handle) return;
+    const i = Number(handle.dataset.point);
+    setPoint(i, N.NEUTRAL_BYTE);
+    commitPoint(i);
+  });
+
+  inputs.forEach((input, i) => {
+    input.addEventListener('input', () => {
+      if (input.value === '') return;
+      setPoint(i, input.value);
     });
-    num.addEventListener('change', () => {
-      if (num.value === '') {
-        num.value = String(values[i]);
+    input.addEventListener('change', () => {
+      if (!input.isConnected) return;
+      if (input.value === '') {
+        input.value = String(values[i]);
         return;
       }
-      setPoint(i, num.value);
+      setPoint(i, input.value);
       commitPoint(i);
     });
   });
 
-  render();
-  return rack;
-}
-
-function tuningSlots() {
-  return allSlots().filter((slot) => slot.used);
-}
-
-function renderTuning() {
-  const body = el.tuningBody;
-  body.replaceChildren();
-
-  if (!state.save) {
-    const empty = tuneNode('div', 'tune-empty');
-    empty.append(
-      tuneNode('p', '', 'Load a save first — the tuning bench reads the same car records as the garage.'),
-      tuneButton('go-editor', 'Back to Garage', 'Return to the garage grid', '', 'grid'),
-    );
-    body.appendChild(empty);
-    return;
-  }
-
-  const slots = tuningSlots();
-  if (!slots.length) {
-    body.appendChild(tuneNode('p', 'tune-empty', 'This save has no cars in use.'));
-    return;
-  }
-  if (!state.tuneCar || !slots.some((slot) => slot.index === state.tuneCar)) {
-    state.tuneCar = slots[0].index;
-  }
-  if (!(state.tuneEvent >= 0 && state.tuneEvent < N.SETUP_COUNT)) state.tuneEvent = 0;
-
-  const slot = slots.find((s) => s.index === state.tuneCar);
-  const tune = carTune(slot.index);
-  if (!tune) {
-    body.appendChild(tuneNode('p', 'tune-empty', `Bay ${slot.index} has no readable car record.`));
-    return;
-  }
-
-  const setup = tune.setups[state.tuneEvent];
-  const bytes = setup.bytes;
-  const target = carTarget(slot.index);
-  const where = isGarageSlot(slot.index) ? 'GARAGE.DAT' : 'career save';
-  const handle = target ? N.slotHandle(target.bytes, target.base) : 0;
-
-  const toolbar = tuneNode('div', 'tune__toolbar');
-  const carField = tuneNode('label', 'field');
-  carField.appendChild(tuneNode('span', 'field__label', 'Car'));
-  const carSelect = document.createElement('select');
-  carSelect.className = 'select';
-  carSelect.id = 'tune-car';
-  carSelect.setAttribute('aria-label', 'Car to tune');
-  for (const optionSlot of slots) {
-    const option = document.createElement('option');
-    option.value = String(optionSlot.index);
-    option.textContent = `${optionSlot.index} · ${N.carLabel(optionSlot.carType) || 'unknown'}`;
-    carSelect.appendChild(option);
-  }
-  carSelect.value = String(slot.index);
-  carField.appendChild(carSelect);
-  toolbar.appendChild(carField);
-  toolbar.appendChild(tuneNode(
-    'span',
-    'tune__meta',
-    `Bay ${slot.index} · ${where} · handle ${N.hex(handle, 8)}`,
-  ));
-  body.appendChild(toolbar);
-
-  const tabs = tuneNode('div', 'tune__tabs');
-  tabs.setAttribute('role', 'tablist');
-  N.SETUP_NAMES.forEach((name, index) => {
-    const tab = tuneNode('button', `tune-tab${index === state.tuneEvent ? ' is-active' : ''}`, name);
-    tab.type = 'button';
-    tab.dataset.tuneEvent = String(index);
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', index === state.tuneEvent ? 'true' : 'false');
-    tabs.appendChild(tab);
+  box.dataset.curveKey = curve.key;
+  box.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-curve-pattern]');
+    if (!button) return;
+    fillCurvePattern(curve, values, button.dataset.curvePattern);
   });
-  body.appendChild(tabs);
 
-  const info = tuneNode(
-    'div',
-    'tune__info',
-    `Event ${state.tuneEvent + 1}/${N.SETUP_COUNT} · ${N.SETUP_SIZE} bytes · 100 = stock · range 0..${N.MAX_TUNE_BYTE}`,
-  );
-  body.appendChild(info);
+  render();
+  return box;
+}
 
-  const readout = tuneNode('div', 'tune__readout');
-  readout.appendChild(tuneNode('span', 'tune__readout-label', 'Raw'));
-  const raw = tuneNode(
-    'code',
-    'tune-raw',
-    bytes.map((b) => b.toString(16).padStart(2, '0')).join(' '),
-  );
-  raw.id = 'tune-raw';
-  raw.title = `Car record +0x354 + ${state.tuneEvent} * ${N.SETUP_SIZE}`;
-  readout.appendChild(raw);
-  body.appendChild(readout);
+/* ---------- parts & uniques ---------- */
+function renderParts() {
+  const body = el.wbDyno;
 
-  const groups = tuneNode('div', 'tune__groups');
-  for (const group of N.TUNE_GROUPS) {
-    const fields = N.TUNE_FIELDS.filter((field) => field.group === group.key);
-    if (!fields.length) continue;
-    const icon = GROUP_ICON[group.key] || 'generic';
-    const rack = tuneNode('section', 'rack');
-    const title = tuneNode('h3', 'rack__title');
-    title.append(iconNode(icon), tuneNode('span', '', group.label));
-    rack.appendChild(title);
-    const grid = tuneNode('div', 'fader-grid');
-    for (const field of fields) {
-      grid.appendChild(tuneControl(field.index, field.label, bytes[field.index], icon));
-    }
-    rack.appendChild(grid);
-    groups.appendChild(rack);
+  const slot = selectedSlot();
+  if (!slot || !state.save) {
+    return;
   }
-
-  for (const curve of N.TUNE_CURVES) {
-    const values = [];
-    for (let i = 0; i < N.CURVE_POINTS; i++) values.push(bytes[curve.offset + i]);
-    groups.appendChild(tuneCurve(curve, values, curve.key === 'ecu' ? 'ecu' : 'turbo'));
-  }
-  body.appendChild(groups);
-
-  const actions = tuneNode('div', 'tune-actions');
-  actions.append(
-    tuneButton('event-stock', 'Stock Setup', 'All 41 bytes of this event to 100', '', 'reset'),
-    tuneButton('event-max', 'Max Curve', 'ECU and turbo points of this event to 200', '', 'curve'),
-    tuneButton('event-ramp', 'Ramp Curve', 'ECU and turbo rise from 100 to 200 across the 9 points', '', 'curve'),
-    tuneButton('event-copy-all', 'Copy To All Events', "Write this event's 41 bytes into all five setups", '', 'copy'),
-    tuneButton('all-stock', 'All Events Stock', 'Set all five 41-byte setups to 100', '', 'reset'),
-    tuneButton('download-file', 'Export', 'Save the edited profile or backup zip', 'btn--primary', 'download'),
-  );
-  body.appendChild(actions);
 
   const uniqueValues = carUniques(slot.index) || [];
   const uniqueCount = uniqueValues.filter(Boolean).length;
-  const uniqueRow = tuneNode('div', 'tune-row');
-  uniqueRow.append(
-    tuneNode('span', 'tune-row__key', 'Unique'),
-    tuneNode('span', 'tune-row__value', `${uniqueCount}/${N.UNIQUE_PERF_PARTS.length}`),
-  );
-  for (const part of N.UNIQUE_PERF_PARTS) {
-    const on = !!uniqueValues[part.index];
-    const toggle = tuneNode('button', `toggle${on ? ' is-on' : ''}`);
-    toggle.type = 'button';
-    toggle.dataset.tuneAct = 'unique';
-    toggle.dataset.uniqueIndex = String(part.index);
-    toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
-    toggle.title = `${on ? 'Clear' : 'Set'} the ${part.label} unique performance flag for this car`;
-    const track = tuneNode('span', 'toggle__track');
-    track.setAttribute('aria-hidden', 'true');
-    track.appendChild(tuneNode('span', 'toggle__knob'));
-    toggle.append(track, iconNode(part.key), tuneNode('span', 'toggle__label', part.label));
-    uniqueRow.appendChild(toggle);
-  }
-  body.appendChild(uniqueRow);
-
-  const presetRow = tuneNode('div', 'tune-row');
-  presetRow.appendChild(tuneNode('span', 'tune-row__key', 'Preset'));
-  presetRow.appendChild(tuneButton('tune-save', 'Save', 'Store this car’s tuning block in this browser', '', 'save'));
-  const presetSelect = document.createElement('select');
-  presetSelect.className = 'select';
-  presetSelect.id = 'tune-preset';
-  const names = Object.keys(state.tunes);
-  const none = document.createElement('option');
-  none.value = '';
-  none.textContent = names.length ? 'Apply preset…' : 'No presets yet';
-  presetSelect.appendChild(none);
-  for (const name of names) {
-    const option = document.createElement('option');
-    option.value = name;
-    option.textContent = name;
-    presetSelect.appendChild(option);
-  }
-  presetSelect.disabled = names.length === 0;
-  presetRow.appendChild(presetSelect);
-  body.appendChild(presetRow);
-
   const perf = carPerformance(slot.index);
   const unlock = carUnlock(slot.index);
-  if (perf && unlock) {
-    const partsRow = tuneNode('div', 'tune-row');
-    partsRow.append(
-      tuneNode('span', 'tune-row__key', 'Parts'),
-      tuneNode('span', 'tune-row__value',
-        `${perf.bought}/${perf.buyable} owned · ${unlock.total}/${unlock.size} unlocked · body ${unlock.body}/${N.UNLOCK_SIZES.body}`),
-      tuneButton('unlock-all', 'Unlock All Parts',
-        'Own every part, equip the extreme performance package and set all nine unique dwords', 'btn--primary', 'star'),
-      tuneButton('equip-extreme', 'Equip Extreme',
-        'Enable every active performance flag and set all nine uniques, leaving ownership as is', '', 'engine'),
-      tuneButton('unlock-body', 'Body Kits',
-        'Write 0xFF to the body-part unlock bytes: every body kit this car can take becomes bought', '', 'body'),
-      tuneButton('unlock-every-car', 'All Cars',
-        'Own and equip every car in use (career save + GARAGE.DAT)', '', 'grid'),
-    );
-    body.appendChild(partsRow);
-  }
 
-  const widebody = widebodyFor(N.carName(slot.carType));
+  const layout = tuneNode('div', 'parts-layout');
+
+  /* uniques */
+  const uniquePanel = tuneNode('section', 'hw-panel');
+  const uniqueHead = tuneNode('header', 'hw-panel__head');
+  const uniqueTitle = tuneNode('h3', 'hw-panel__title');
+  uniqueTitle.append(iconNode('star'), tuneNode('span', '', 'Outrun Unique Upgrades'));
+  uniqueHead.append(
+    uniqueTitle,
+    tuneButton('unique-all', uniqueCount === N.UNIQUE_PERF_PARTS.length ? 'Clear All Uniques' : 'Toggle All Uniques',
+      'Set or clear all nine unique performance categories', '', 'star'),
+  );
+  uniquePanel.appendChild(uniqueHead);
+
+  const uniqueBody = tuneNode('div', 'hw-panel__body');
+  const uniqueGrid = tuneNode('div', 'unique-grid');
+  for (const part of N.UNIQUE_PERF_PARTS) {
+    const on = !!uniqueValues[part.index];
+    const card = tuneNode('button', `unique-card${on ? ' is-on' : ''}`);
+    card.type = 'button';
+    card.dataset.tuneAct = 'unique';
+    card.dataset.uniqueIndex = String(part.index);
+    card.setAttribute('aria-pressed', on ? 'true' : 'false');
+    card.title = `${on ? 'Clear' : 'Set'} the ${part.label} unique performance flag`;
+
+    const top = tuneNode('span', 'unique-card__top');
+    const name = tuneNode('span', 'unique-card__name');
+    name.append(iconNode(part.key === 'weight' ? 'weight' : part.key), tuneNode('span', '', part.label));
+    const badge = tuneNode('span', 'unique-card__state', on ? 'ON' : 'OFF');
+    top.append(name, badge);
+
+    const track = tuneNode('span', 'unique-card__track');
+    track.appendChild(tuneNode('span', 'unique-card__fill'));
+    card.append(top, track);
+    uniqueGrid.appendChild(card);
+  }
+  uniqueBody.appendChild(uniqueGrid);
+  uniquePanel.appendChild(uniqueBody);
+  layout.appendChild(uniquePanel);
+
+  /* inventory */
+  const invPanel = tuneNode('section', 'hw-panel');
+  const invHead = tuneNode('header', 'hw-panel__head');
+  const invTitle = tuneNode('h3', 'hw-panel__title');
+  invTitle.append(iconNode('parts'), tuneNode('span', '', 'Inventory & 420-Byte Unlock Table'));
+  invHead.appendChild(invTitle);
+  invPanel.appendChild(invHead);
+
+  const invBody = tuneNode('div', 'hw-panel__body');
+  const counters = tuneNode('div', 'inventory-row');
+  const addCounter = (label, value) => {
+    const cell = tuneNode('div', 'counter');
+    cell.append(tuneNode('span', 'counter__label', label), tuneNode('span', 'counter__value', value));
+    counters.appendChild(cell);
+  };
+  addCounter('Shop Stock', perf ? `${perf.bought}/${perf.buyable}` : '—');
+  addCounter('Unlock Table', unlock ? `${unlock.total}/${unlock.size}` : '—');
+  addCounter('Body Bitmask', unlock ? `${unlock.body}/${N.UNLOCK_SIZES.body}` : '—');
+  invBody.appendChild(counters);
+
+  const actions = tuneNode('div', 'action-row');
+  actions.append(
+    tuneButton('unlock-all', 'Unlock All Parts', 'Own every part, equip the extreme performance package and set all nine unique dwords', 'hw-btn-amber', 'star'),
+    tuneButton('equip-extreme', 'Equip Extreme', 'Enable every active performance flag and set all nine uniques, leaving ownership as is', '', 'engine'),
+    tuneButton('unlock-body', 'Body Kits', 'Write 0xFF to the body-part unlock bytes', '', 'body'),
+    tuneButton('unlock-every-car', 'All Cars', 'Own and equip every car in use', '', 'grid'),
+  );
+  invBody.appendChild(actions);
+  invBody.appendChild(tuneNode('p', 'parts-note',
+    'Shop Stock counts the 56 purchase bits. Unlock Table counts the 420 sparse ownership bytes '
+    + '(body 220, specialities 80, graphics 112, performance 8). Body Bitmask is the 220-body slice. '
+    + 'Career writes re-link the GARAGE.DAT fingerprint on export; garage-slot writes carry the edited file.'));
+  invPanel.appendChild(invBody);
+  layout.appendChild(invPanel);
+
+  /* widebody */
+  const asset = N.carName(slot.carType);
+  const widebody = widebodyFor(asset);
   if (widebody) {
     const currentHash = currentWidebodyHash(slot.index);
     const currentKit = widebody.kits.find((kit) => kit.hash === currentHash);
-    const row = tuneNode('div', 'tune-row');
-    const key = tuneNode('span', 'tune-row__key');
-    key.append(iconNode('body'), tuneNode('span', '', 'Widebody'));
-    row.appendChild(key);
+    const wbPanel = tuneNode('section', 'hw-panel');
+    const wbHead = tuneNode('header', 'hw-panel__head');
+    const wbTitle = tuneNode('h3', 'hw-panel__title');
+    wbTitle.append(iconNode('body'), tuneNode('span', '', 'Widebody Kit'));
+    wbHead.appendChild(wbTitle);
+    wbPanel.appendChild(wbHead);
+
+    const wbBody = tuneNode('div', 'hw-panel__body');
+    const row = tuneNode('div', 'widebody-row');
     const select = document.createElement('select');
-    select.className = 'select';
+    select.className = 'hw-select mono';
     select.id = 'tune-widebody';
-    if (!currentKit) {
-      const placeholder = document.createElement('option');
-      placeholder.value = '';
-      placeholder.selected = true;
-      placeholder.textContent = 'Not equipped';
-      select.appendChild(placeholder);
-    }
+    select.setAttribute('aria-label', 'Widebody kit');
+    const stock = document.createElement('option');
+    stock.value = '__none';
+    stock.textContent = 'None / Stock';
+    select.appendChild(stock);
     for (const kit of widebody.kits) {
       const option = document.createElement('option');
       option.value = kit.name;
       option.textContent = kit.name;
       select.appendChild(option);
     }
-    if (currentKit) select.value = currentKit.name;
-    row.appendChild(select);
-    row.appendChild(tuneNode(
-      'span',
-      'tune-row__value',
-      currentKit ? `Equipped: ${currentKit.name}` : `${widebody.kits.length} kits available`,
-    ));
-    body.appendChild(row);
+    select.value = currentKit ? currentKit.name : '__none';
+    row.append(select, tuneNode('span', 'mono', currentKit ? `Equipped: ${currentKit.name}` : `${widebody.kits.length} kits available`));
+    wbBody.appendChild(row);
+    wbBody.appendChild(tuneNode('p', 'parts-note',
+      'Equipping a kit writes visual slot 6, the six door/panel/sill slots, the four widebody decals and the four aero flags. '
+      + 'None / Stock restores the stock descriptor and clears those slots.'));
+    wbPanel.appendChild(wbBody);
+    layout.appendChild(wbPanel);
   }
 
-  body.appendChild(tuneNode(
-    'p',
-    'tune-note',
-    '0 is the low end, 100 is stock, 200 is the high end. The two 9-point curves are the ECU and turbo maps; '
-    + 'the other 23 bytes are suspension, gearing, nitrous, tyres/brakes and aero. '
-    + 'The Unique switches toggle the nine outrun performance categories; the parts buttons write the 420-byte '
-    + 'unlock table so parts are already bought (body kits and widebody included) instead of merely fitted.',
-  ));
+  body.appendChild(layout);
 }
 
-/* ---------- tuning writes ---------- */
-/* Garage records live in GARAGE.DAT, which has no checksums of its own. The
-   career fingerprint hashes only the career save, so a garage write needs no
-   re-link - it just has to travel in the rebuilt archive. */
+/* =========================================================
+   tuning writes
+   ========================================================= */
+function afterWrite(opts = {}) {
+  syncTopbar();
+  syncDiagnostics();
+  if (state.view === 'garage') {
+    syncSession();
+    renderRoster();
+    return;
+  }
+  syncWorkbenchHeader();
+  if (opts.render) {
+    renderWorkbench();
+  } else {
+    updateTuneRaw();
+  }
+}
+
+function commitProfile(label, apply, opts = {}) {
+  const save = state.save;
+  if (!save) return false;
+  pushHistory();
+  try {
+    apply(save);
+    save.fixChecksums();
+    const c = save.checksums();
+    if (!(c.a && c.b && c.h)) throw new N.SaveError('checksums failed to settle');
+    state.edits += 1;
+    say(label, 'ok');
+    if (opts.car) {
+      say(`Car record written${state.garageBytes ? ' · garage fingerprint re-links on export' : ''}`, 'dim');
+    } else {
+      const intact = N.changedRanges(
+        state.original.subarray(CAR_RECORDS[0], CAR_RECORDS[1]),
+        save.bytes.subarray(CAR_RECORDS[0], CAR_RECORDS[1]),
+      ).length === 0;
+      const fp = state.garage && state.garage.fingerprint !== undefined
+        ? N.garageFingerprint(save.bytes) === state.garage.fingerprint
+        : null;
+      say(`Checksums settled · ${N.crcText(c)}`, 'dim');
+      if (intact) {
+        say(`Cars untouched${fp === null ? '' : ` · garage ${fp ? 'still paired' : 'fingerprint changed'}`}`, 'dim');
+      } else {
+        say('CARS CHANGED unexpectedly — do not export this file', 'err');
+      }
+    }
+    afterWrite(opts);
+    return true;
+  } catch (err) {
+    state.history.pop();
+    say(err.message, 'err');
+    return false;
+  }
+}
+
 function commitGarage(label, mutate, opts = {}) {
   if (!state.garageBytes || !state.garageEntry) {
     say('This save has no GARAGE.DAT.', 'err');
     return false;
   }
+  const before = state.garageBytes;
+  const next = before.slice();
+  pushHistory();
   try {
-    const bytes = state.garageBytes.slice();
-    mutate(bytes);
-    state.garageBytes = bytes;
+    mutate(next);
+    state.garageBytes = next;
+    refreshGarage();
+    state.edits += 1;
     say(label, 'ok');
     say('GARAGE.DAT written (that file carries no checksums).', 'dim');
-    if (state.garageOriginal) {
-      const changed = N.changedRanges(state.garageOriginal, bytes).reduce((n, [s, e]) => n + (e - s), 0);
-      if (changed) say(`${changed} B differ in GARAGE.DAT`, 'dim');
-    }
-    renderReport();
-    updateStatus();
-    if (opts.rerenderTuning !== false && state.view === 'tuning') renderTuning();
+    const changed = state.garageOriginal
+      ? N.changedRanges(state.garageOriginal, next).reduce((n, [s, e]) => n + (e - s), 0)
+      : 0;
+    if (changed) say(`${changed} B differ in GARAGE.DAT`, 'dim');
+    afterWrite(opts);
     return true;
   } catch (err) {
+    state.garageBytes = before;
+    state.history.pop();
     say(err.message, 'err');
     return false;
   }
@@ -1366,17 +1559,14 @@ function applyCarWrite(label, mutate, opts = {}) {
     return false;
   }
   if (target.garage) return commitGarage(label, (bytes) => mutate(bytes, target.base), opts);
-  return commit(label, (save) => mutate(save.bytes, target.base), { car: true, ...opts });
+  return commitProfile(label, (save) => mutate(save.bytes, target.base), { car: true, ...opts });
 }
 
-/* Unlock writes touch both files: run the same mutation over every car in use,
-   then rebuild the career checksums once and carry the edited garage along. */
 function applyEveryCar(label, mutate, opts = {}) {
   const save = state.save;
   if (!save) return false;
+  pushHistory();
   try {
-    const saveBefore = save.bytes.slice();
-    const garageBefore = state.garageBytes ? state.garageBytes.slice() : null;
     let cars = 0;
     for (const slot of allSlots()) {
       if (!slot.used) continue;
@@ -1385,27 +1575,17 @@ function applyEveryCar(label, mutate, opts = {}) {
       mutate(target.bytes, target.base, slot);
       cars += 1;
     }
-    const saveChanged = N.changedRanges(saveBefore, save.bytes).length > 0;
-    if (saveChanged) save.fixChecksums();
+    save.fixChecksums();
     const checks = save.checksums();
     if (!(checks.a && checks.b && checks.h)) throw new N.SaveError('checksums failed to settle');
-    const garageChanged = garageBefore
-      ? N.changedRanges(garageBefore, state.garageBytes).length > 0
-      : false;
-    if (garageChanged) refreshGarage();
+    refreshGarage();
+    state.edits += 1;
     say(label, 'ok');
     say(`${cars} car${cars === 1 ? '' : 's'} · ${N.crcText(checks)}`, 'dim');
-    const parts = [];
-    if (saveChanged) parts.push('career save written');
-    if (garageChanged) parts.push('GARAGE.DAT written');
-    if (parts.length) {
-      say(`${parts.join(' · ')}${saveChanged && state.garageBytes ? ' · fingerprint re-links on export' : ''}`, 'dim');
-    }
-    renderReport();
-    updateStatus();
-    if (opts.rerenderTuning !== false && state.view === 'tuning') renderTuning();
+    afterWrite({ render: true, ...opts });
     return true;
   } catch (err) {
+    state.history.pop();
     say(err.message, 'err');
     return false;
   }
@@ -1437,29 +1617,57 @@ function commitTuneField(index, value) {
   if (setup[index] === byte) return true;
   setup[index] = byte;
   const label = `${N.SETUP_NAMES[state.tuneEvent]} · byte ${index} = ${byte} · bay ${state.tuneCar}`;
-  const done = applyCarWrite(
+  return applyCarWrite(
     label,
     (bytes, base) => N.writeSetupAt(bytes, base, state.tuneEvent, setup),
-    { rerenderTuning: false },
   );
-  if (done) updateTuneRaw();
-  return done;
+}
+
+function fillCurvePattern(curve, values, pattern) {
+  const setup = currentSetupBytes();
+  if (!setup) return;
+  for (let i = 0; i < N.CURVE_POINTS; i++) {
+    if (pattern === 'stock') setup[curve.offset + i] = N.NEUTRAL_BYTE;
+    else if (pattern === 'flat') setup[curve.offset + i] = N.MAX_TUNE_BYTE;
+    else {
+      const step = (N.MAX_TUNE_BYTE - N.NEUTRAL_BYTE) / (N.CURVE_POINTS - 1);
+      setup[curve.offset + i] = Math.round(N.NEUTRAL_BYTE + step * i);
+    }
+  }
+  applyCarWrite(
+    `${curve.label} · ${pattern} · bay ${state.tuneCar}`,
+    (bytes, base) => N.writeSetupAt(bytes, base, state.tuneEvent, setup),
+    { render: true },
+  );
+}
+
+function equipStockBody(bytes, base, widebody) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const setVisual = (slot, hash) => view.setUint32(base + 0x18 + slot * 4, (hash || 0) >>> 0, true);
+  setVisual(6, widebody.none);
+  [17, 18, 19, 20, 21, 22, 59, 60, 61, 62].forEach((slot) => setVisual(slot, 0));
+  for (let i = 56; i < 68; i++) bytes[base + 0x310 + i] = 0;
 }
 
 function handleTuneAct(act, node) {
-  if (act === 'go-editor') {
-    setView('editor');
-    return;
-  }
-  if (act === 'download-file') {
-    download();
-    return;
-  }
   if (!state.save || !state.tuneCar) return;
+
   if (act === 'tune-save') {
     saveTunePreset(state.tuneCar);
     return;
   }
+
+  if (act === 'unique-all') {
+    const values = carUniques(state.tuneCar) || [];
+    const allOn = values.every(Boolean);
+    const target = carTarget(state.tuneCar);
+    if (!target) return;
+    applyCarWrite(`${allOn ? 'Cleared' : 'Set'} all nine uniques · bay ${state.tuneCar}`,
+      (bytes, base) => N.writeUniquesAt(bytes, base, N.UNIQUE_PERF_PARTS.map(() => !allOn)),
+      { render: true });
+    return;
+  }
+
   if (act === 'unique') {
     const index = Number(node && node.dataset.uniqueIndex);
     const target = carTarget(state.tuneCar);
@@ -1468,9 +1676,11 @@ function handleTuneAct(act, node) {
     applyCarWrite(
       `Unique ${N.UNIQUE_PERF_PARTS[index].label} ${wasOn ? 'off' : 'on'} · bay ${state.tuneCar}`,
       (bytes, base) => N.setUniqueAt(bytes, base, index, !wasOn),
+      { render: true },
     );
     return;
   }
+
   if (act === 'unlock-every-car') {
     applyEveryCar('Unlocked and equipped every car', (bytes, base, slot) => {
       N.unlockAllAt(bytes, base);
@@ -1480,11 +1690,12 @@ function handleTuneAct(act, node) {
     });
     return;
   }
+
   if (act === 'equip-extreme') {
     let families = 0;
     const done = applyCarWrite(`Extreme package equipped · bay ${state.tuneCar}`, (bytes, base) => {
       families = N.equipExtremeAt(bytes, base);
-    });
+    }, { render: true });
     if (done) say(`${families} active performance flags and 9 uniques equipped`, 'dim');
     return;
   }
@@ -1499,6 +1710,7 @@ function handleTuneAct(act, node) {
     applyCarWrite(
       `${N.SETUP_NAMES[setupIndex]} · stock setup · bay ${slotIndex}`,
       (bytes, base) => N.writeSetupAt(bytes, base, setupIndex, setup),
+      { render: true },
     );
   } else if (act === 'event-max') {
     for (const curve of N.TUNE_CURVES) {
@@ -1507,6 +1719,7 @@ function handleTuneAct(act, node) {
     applyCarWrite(
       `${N.SETUP_NAMES[setupIndex]} · max curve · bay ${slotIndex}`,
       (bytes, base) => N.writeSetupAt(bytes, base, setupIndex, setup),
+      { render: true },
     );
   } else if (act === 'event-ramp') {
     const step = (N.MAX_TUNE_BYTE - N.NEUTRAL_BYTE) / (N.CURVE_POINTS - 1);
@@ -1518,6 +1731,7 @@ function handleTuneAct(act, node) {
     applyCarWrite(
       `${N.SETUP_NAMES[setupIndex]} · ramp curve · bay ${slotIndex}`,
       (bytes, base) => N.writeSetupAt(bytes, base, setupIndex, setup),
+      { render: true },
     );
   } else if (act === 'event-copy-all') {
     const block = new Uint8Array(N.SETUP_COUNT * N.SETUP_SIZE);
@@ -1525,12 +1739,14 @@ function handleTuneAct(act, node) {
     applyCarWrite(
       `${N.SETUP_NAMES[setupIndex]} copied to all events · bay ${slotIndex}`,
       (bytes, base) => N.writeTuneAt(bytes, base, block),
+      { render: true },
     );
   } else if (act === 'all-stock') {
     const block = new Uint8Array(N.SETUP_COUNT * N.SETUP_SIZE).fill(N.NEUTRAL_BYTE);
     applyCarWrite(
       `All event setups stock · bay ${slotIndex}`,
       (bytes, base) => N.writeTuneAt(bytes, base, block),
+      { render: true },
     );
   } else if (act === 'unlock-all') {
     let written = 0;
@@ -1546,7 +1762,7 @@ function handleTuneAct(act, node) {
         N.equipWidebodyAt(bytes, base, kit);
         widebodyName = kit.name;
       }
-    });
+    }, { render: true });
     if (done) {
       say(`${written} unlock bytes · extreme package (${families} active flags) and 9 uniques equipped`
         + (widebodyName ? ` · widebody ${widebodyName}` : ''), 'dim');
@@ -1555,7 +1771,7 @@ function handleTuneAct(act, node) {
     let written = 0;
     const done = applyCarWrite(`Unlocked body kits · bay ${slotIndex}`, (bytes, base) => {
       written = N.unlockCategoryAt(bytes, base, 'body');
-    });
+    }, { render: true });
     if (done) say(`${written} body-part bytes set to FF · every body kit bought`, 'dim');
   }
 }
@@ -1563,15 +1779,12 @@ function handleTuneAct(act, node) {
 function saveTunePreset(slotIndex) {
   const tune = carTune(slotIndex);
   if (!tune) return;
-  const slots = [
-    ...(state.save ? state.save.slots() : []),
-    ...(state.garage && state.garage.slots ? state.garage.slots : []),
-  ];
+  const slots = allSlots();
   const slot = slots.find((s) => s.index === slotIndex);
   if (!slot) return;
   const name = `${N.carLabel(slot.carType) || 'car'} · slot ${slotIndex}`;
   state.tunes[name] = {
-    tune: bytesToHex(tune.block),
+    tune: Array.from(tune.block).map((b) => b.toString(16).padStart(2, '0')).join(''),
     uniques: tune.uniques.slice(),
   };
   try {
@@ -1581,9 +1794,14 @@ function saveTunePreset(slotIndex) {
     return;
   }
   say(`Saved preset "${name}"`, 'ok');
-  say('Kept in this browser · pick it from the tuning bench apply list.', 'dim');
-  renderReport();
-  if (state.view === 'tuning') renderTuning();
+  say('Kept in this browser · pick it from the preset list.', 'dim');
+  renderDyno();
+}
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return out;
 }
 
 function applyTunePreset(name, slotIndex) {
@@ -1594,16 +1812,15 @@ function applyTunePreset(name, slotIndex) {
     say(`Preset "${name}" is damaged.`, 'err');
     return;
   }
-  const previous = state.tuneCar;
-  state.tuneCar = slotIndex;
   applyCarWrite(`Applied preset "${name}" · bay ${slotIndex}`, (bytes, base) => {
     N.writeTuneAt(bytes, base, block);
     N.writeUniquesAt(bytes, base, preset.uniques);
-  });
-  state.tuneCar = previous;
+  }, { render: true });
 }
 
-/* ---------- download ---------- */
+/* =========================================================
+   export / revert
+   ========================================================= */
 async function download() {
   const save = state.save;
   if (!save) return;
@@ -1646,9 +1863,6 @@ async function download() {
           if (next !== e.name) renames.set(e.name, next);
         }
 
-        /* The old name is also stored inside companion files: settings.ini's
-           roam_name, autosave-profiles.txt, the mod's own text files, and
-           zero-padded fields in gamefile.bin. Patch those contents too. */
         for (const e of state.zip.entries) {
           const isText = /\.(?:txt|ini|json)$/i.test(e.name);
           const isBin = /(?:^|\/)gamefile\.bin$/i.test(e.name);
@@ -1689,18 +1903,55 @@ async function download() {
           if (next) e.name = next;
         }
         if (state.garageEntry && rename.garage) state.garageEntry = rename.garage;
-        renderReport();
       }
     } else {
-      const name = state.file.name + '-edited';
+      const name = `${(save.name || 'profile').replace(/[\\/:*?"<>|]/g, '_')}.profile`;
       saveAs(new Blob([save.bytes], { type: 'application/octet-stream' }), name);
       say(`Exported ${name}`, 'ok');
     }
+
+    markExported();
     say(`${N.moneyText(save.money)} · ${N.crcText(save.checksums())}`, 'dim');
-    updateStatus();
   } catch (err) {
     say(err.message, 'err');
   }
+}
+
+function markExported() {
+  state.original = state.save.bytes.slice();
+  state.garageOriginal = state.garageBytes ? state.garageBytes.slice() : null;
+  state.history = [];
+  state.edits = 0;
+  syncTopbar();
+  syncDiagnostics();
+  syncSession();
+  renderRoster();
+  syncWorkbenchHeader();
+}
+
+function pendingRename() {
+  if (state.kind !== 'zip' || !state.entry || !state.save) return null;
+  const path = state.entry.name;
+  const last = path.lastIndexOf('/');
+  const folder = path.slice(0, last);
+  const current = path.slice(last + 1);
+  const name = state.save.name;
+  if (!name || name === current) return null;
+  const parent = folder.slice(0, Math.max(0, folder.lastIndexOf('/')));
+  const base = parent ? `${parent}/` : '';
+  return {
+    name,
+    profile: `${base}${name}/${name}`,
+    garage: state.garageEntry ? `${base}${name}/GARAGE.DAT` : null,
+  };
+}
+
+function renamePath(path, from, to) {
+  return path.split('/').map((segment) => {
+    if (segment === from) return to;
+    if (segment.startsWith(`${from}.`)) return `${to}${segment.slice(from.length)}`;
+    return segment;
+  }).join('/');
 }
 
 function saveAs(blob, name) {
@@ -1714,133 +1965,284 @@ function saveAs(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-/* ---------- wiring ---------- */
-el.drop.addEventListener('click', () => el.file.click());
-el.drop.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.file.click(); }
-});
-el.file.addEventListener('change', () => {
-  if (el.file.files && el.file.files[0]) loadFile(el.file.files[0]);
-  el.file.value = '';
-});
-
-document.addEventListener('dragenter', (e) => { e.preventDefault(); el.drop.classList.add('is-over'); });
-document.addEventListener('dragover', (e) => { e.preventDefault(); el.drop.classList.add('is-over'); });
-document.addEventListener('dragleave', (e) => {
-  if (e.relatedTarget) return;
-  el.drop.classList.remove('is-over');
-});
-document.addEventListener('drop', (e) => {
-  e.preventDefault();
-  el.drop.classList.remove('is-over');
-  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (file) loadFile(file);
-});
-
-el.applyMoney.addEventListener('click', () => {
-  try {
-    const value = N.parseMoneyInput(el.money.value);
-    const done = commit(`Credits set to ${N.moneyText(value)}`, (save) => save.setMoney(value));
-    if (done) {
-      el.money.value = String(state.save.money);
-      el.money.classList.remove('is-dirty');
-    }
-  } catch (err) {
-    say(err.message, 'err');
-  }
-});
-el.money.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.applyMoney.click(); });
-el.money.addEventListener('input', () => el.money.classList.add('is-dirty'));
-
-el.presets.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-money]');
-  if (!btn || !state.save) return;
-  el.money.value = btn.dataset.money;
-  el.applyMoney.click();
-});
-
-el.applyName.addEventListener('click', () => {
-  const value = el.name.value;
-  try {
-    const done = commit(`Driver renamed to ${value}`, (save) => save.setName(value));
-    if (done) {
-      el.name.value = state.save.name;
-      el.name.classList.remove('is-dirty');
-      const rename = pendingRename();
-      if (rename) say(`Profile folder becomes ${rename.profile} on export.`, 'dim');
-    }
-  } catch (err) {
-    say(err.message, 'err');
-  }
-});
-el.name.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.applyName.click(); });
-el.name.addEventListener('input', () => el.name.classList.add('is-dirty'));
-
-el.applyStage.addEventListener('click', () => {
-  const value = Number(el.stage.value);
-  try {
-    const done = commit(`Career stage set to ${value}`, (save) => save.setStage(value));
-    if (done) {
-      el.stage.value = String(state.save.stage);
-      el.stage.classList.remove('is-dirty');
-      syncStageScreen();
-    }
-  } catch (err) {
-    say(err.message, 'err');
-  }
-});
-
-function nudgeStage(delta) {
-  const next = Math.max(0, Math.min(6, (Number(el.stage.value) || 0) + delta));
-  el.stage.value = String(next);
-  el.stage.classList.add('is-dirty');
-  syncStageScreen();
+function revertAll() {
+  if (!state.original) return;
+  blurActive();
+  state.save = new N.CareerSave(state.original.slice());
+  state.garageBytes = state.garageOriginal ? state.garageOriginal.slice() : null;
+  refreshGarage();
+  state.history = [];
+  state.edits = 0;
+  renderAll();
+  say('Reverted to the loaded bytes', 'ok');
 }
 
+function resetState() {
+  state.file = null;
+  state.kind = null;
+  state.zip = null;
+  state.entry = null;
+  state.garage = null;
+  state.garageBytes = null;
+  state.garageOriginal = null;
+  state.garageEntry = null;
+  state.original = null;
+  state.save = null;
+  state.view = 'garage';
+  state.tuneCar = null;
+  state.tuneEvent = 0;
+  state.filter = 'career';
+  state.history = [];
+  state.edits = 0;
+  state.rawOpen = false;
+}
+
+/* =========================================================
+   views
+   ========================================================= */
+function applyView() {
+  const ready = !!state.save;
+  const workbench = ready && state.view === 'workbench';
+  el.viewGarage.hidden = workbench;
+  el.viewWorkbench.hidden = !workbench;
+  el.idleCard.hidden = ready;
+  el.sessionCard.hidden = !ready;
+  el.rosterCard.hidden = !ready;
+  el.diagnostics.hidden = !ready;
+}
+
+function renderAll() {
+  ensureTuneCar();
+  applyView();
+  syncTopbar();
+  syncSession();
+  syncDiagnostics();
+  renderRoster();
+  syncRoam();
+  renderRing();
+  if (state.view === 'workbench') renderWorkbench();
+}
+
+/* =========================================================
+   live session fields
+   ========================================================= */
+let moneyTimer = 0;
+let nameTimer = 0;
+
+function commitMoney(text) {
+  if (!state.save) return;
+  if (!String(text).trim()) return;
+  try {
+    const value = N.parseMoneyInput(text);
+    if (value === state.save.money) return;
+    commitProfile(`Credits set to ${N.moneyText(value)}`, (save) => save.setMoney(value));
+    if (document.activeElement !== el.money) el.money.value = String(state.save.money);
+  } catch (err) {
+    say(err.message, 'err');
+  }
+}
+
+function commitName(text) {
+  if (!state.save) return;
+  if (!text) return;
+  if (text === state.save.name) return;
+  try {
+    commitProfile(`Driver renamed to ${text}`, (save) => save.setName(text));
+    const rename = pendingRename();
+    if (rename) say(`Profile folder becomes ${rename.profile} on export.`, 'dim');
+  } catch (err) {
+    say(err.message, 'err');
+    if (document.activeElement !== el.name) el.name.value = state.save.name;
+  }
+}
+
+function nudgeStage(delta) {
+  if (!state.save) return;
+  const next = Math.max(0, Math.min(6, state.save.stage + delta));
+  if (next === state.save.stage) return;
+  commitProfile(`Career stage set to ${next}`, (save) => save.setStage(next));
+}
+
+/* =========================================================
+   wiring
+   ========================================================= */
+el.loadEmpty.addEventListener('click', openLoad);
+el.loadOpen.addEventListener('click', openLoad);
+el.modalClose.addEventListener('click', closeLoad);
+el.loadModal.addEventListener('click', (event) => { if (event.target === el.loadModal) closeLoad(); });
+
+el.dropzone.addEventListener('click', () => el.file.click());
+el.dropzone.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); el.file.click(); }
+});
+
+el.file.addEventListener('change', () => {
+  const file = el.file.files && el.file.files[0];
+  el.file.value = '';
+  if (!file) return;
+  closeLoad();
+  loadFile(file);
+});
+
+document.addEventListener('dragenter', (event) => {
+  event.preventDefault();
+  el.dropzone.classList.add('is-over');
+});
+document.addEventListener('dragover', (event) => { event.preventDefault(); });
+document.addEventListener('dragleave', (event) => {
+  if (event.relatedTarget) return;
+  el.dropzone.classList.remove('is-over');
+});
+document.addEventListener('drop', (event) => {
+  event.preventDefault();
+  el.dropzone.classList.remove('is-over');
+  const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+  if (!file) return;
+  if (el.loadModal.hidden) openLoad();
+  loadFile(file);
+});
+
+/* credits */
+el.money.addEventListener('input', () => {
+  window.clearTimeout(moneyTimer);
+  moneyTimer = window.setTimeout(() => commitMoney(el.money.value), 320);
+});
+el.money.addEventListener('change', () => {
+  window.clearTimeout(moneyTimer);
+  commitMoney(el.money.value);
+});
+el.money.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    window.clearTimeout(moneyTimer);
+    commitMoney(el.money.value);
+  }
+});
+
+el.creditsPresets.addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-money]');
+  if (!button || !state.save) return;
+  el.money.value = button.dataset.money;
+  window.clearTimeout(moneyTimer);
+  commitMoney(button.dataset.money);
+});
+
+/* driver */
+el.name.addEventListener('input', () => {
+  window.clearTimeout(nameTimer);
+  nameTimer = window.setTimeout(() => commitName(el.name.value.trim()), 420);
+});
+el.name.addEventListener('change', () => {
+  window.clearTimeout(nameTimer);
+  commitName(el.name.value.trim());
+});
+el.name.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    window.clearTimeout(nameTimer);
+    commitName(el.name.value.trim());
+  }
+});
+
+/* stage */
 el.stageUp.addEventListener('click', () => nudgeStage(1));
 el.stageDown.addEventListener('click', () => nudgeStage(-1));
 
-el.download.addEventListener('click', download);
-el.backToGarage.addEventListener('click', () => setView('editor'));
+/* roam */
+function syncRoam() {
+  const on = el.clearRoam.checked;
+  const label = el.clearRoam.closest('.rocker');
+  if (label) {
+    label.classList.toggle('is-on', on);
+    label.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+  el.roamState.textContent = on ? 'ENABLED' : 'DISABLED';
+}
+el.clearRoam.addEventListener('change', () => {
+  localStorage.setItem(ROAM_KEY, el.clearRoam.checked ? 'on' : 'off');
+  syncRoam();
+});
 
-el.carsBody.addEventListener('click', (e) => {
-  const car = e.target.closest('.car-card[data-slot]');
-  if (car) {
-    openTuning(Number(car.dataset.slot));
+/* roster */
+el.filterCareer.addEventListener('click', () => {
+  state.filter = 'career';
+  renderRoster();
+});
+el.filterAll.addEventListener('click', () => {
+  state.filter = 'all';
+  renderRoster();
+});
+
+el.carsBody.addEventListener('click', (event) => {
+  const card = event.target.closest('.car-card[data-slot]');
+  if (!card) return;
+  openWorkbench(Number(card.dataset.slot));
+});
+el.carsBody.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  const card = event.target.closest('.car-card[data-slot]');
+  if (!card) return;
+  event.preventDefault();
+  openWorkbench(Number(card.dataset.slot));
+});
+
+/* workbench nav */
+el.backToGarage.addEventListener('click', () => {
+  state.view = 'garage';
+  renderAll();
+  window.scrollTo({ top: 0, behavior: 'auto' });
+});
+
+el.carSelect.addEventListener('change', () => {
+  state.tuneCar = Number(el.carSelect.value);
+  state.tuneEvent = 0;
+  renderWorkbench();
+});
+
+function cycleCar(delta) {
+  const slots = tuningSlots();
+  if (slots.length < 2) return;
+  const at = slots.findIndex((slot) => slot.index === state.tuneCar);
+  const next = slots[(at + delta + slots.length) % slots.length];
+  state.tuneCar = next.index;
+  state.tuneEvent = 0;
+  renderWorkbench();
+}
+el.carPrev.addEventListener('click', () => cycleCar(-1));
+el.carNext.addEventListener('click', () => cycleCar(1));
+
+/* dyno interactions */
+el.wbDyno.addEventListener('click', (event) => {
+  const rawToggle = event.target.closest('[data-raw-toggle]');
+  if (rawToggle) {
+    state.rawOpen = !state.rawOpen;
+    renderDyno();
     return;
   }
-  if (e.target.closest('[data-toggle-empty]')) {
-    state.showEmpty = !state.showEmpty;
-    renderReport();
-  }
-});
-
-el.carsBody.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' && e.key !== ' ') return;
-  const car = e.target.closest('.car-card[data-slot]');
-  if (!car) return;
-  e.preventDefault();
-  openTuning(Number(car.dataset.slot));
-});
-
-el.tuningBody.addEventListener('click', (e) => {
-  const tab = e.target.closest('button[data-tune-event]');
+  const tab = event.target.closest('button[data-tune-event]');
   if (tab) {
     state.tuneEvent = Number(tab.dataset.tuneEvent);
-    renderTuning();
+    renderDyno();
     return;
   }
-  const act = e.target.closest('button[data-tune-act]');
+  const act = event.target.closest('button[data-tune-act]');
   if (act) handleTuneAct(act.dataset.tuneAct, act);
 });
 
-el.tuningBody.addEventListener('input', (e) => {
-  const input = e.target.closest('[data-tune-index]');
+el.wbDyno.addEventListener('dblclick', (event) => {
+  const label = event.target.closest('[data-reset-index]');
+  if (!label) return;
+  const index = Number(label.dataset.resetIndex);
+  commitTuneField(index, N.NEUTRAL_BYTE);
+});
+
+el.wbDyno.addEventListener('input', (event) => {
+  const input = event.target.closest('[data-tune-index]');
   if (!input) return;
-  const field = input.closest('.tune-field');
+  const field = input.closest('.slider-row');
   if (!field) return;
-  const range = field.querySelector('.tune-range');
-  const number = field.querySelector('.tune-num');
+  const range = field.querySelector('input[type="range"]');
+  const number = field.querySelector('.slider-row__num');
   const raw = input === number ? number.value : range.value;
   if (raw === '') return;
   const value = Math.max(0, Math.min(N.MAX_TUNE_BYTE, Math.round(Number(raw) || 0)));
@@ -1848,75 +2250,90 @@ el.tuningBody.addEventListener('input', (e) => {
   number.value = String(value);
 });
 
-el.tuningBody.addEventListener('change', (e) => {
-  if (e.target.id === 'tune-car') {
-    state.tuneCar = Number(e.target.value);
-    renderTuning();
+el.wbDyno.addEventListener('change', (event) => {
+  if (event.target.id === 'tune-preset') {
+    if (event.target.value) applyTunePreset(event.target.value, state.tuneCar);
     return;
   }
-  if (e.target.id === 'tune-preset') {
-    if (e.target.value) applyTunePreset(e.target.value, state.tuneCar);
-    return;
-  }
-  if (e.target.id === 'tune-widebody') {
-    const slot = tuningSlots().find((s) => s.index === state.tuneCar);
+  if (event.target.id === 'tune-widebody') {
+    const slot = selectedSlot();
     const widebody = slot ? widebodyFor(N.carName(slot.carType)) : null;
-    const kit = widebody && widebody.kits.find((k) => k.name === e.target.value);
+    if (!slot || !widebody) return;
+    if (event.target.value === '__none') {
+      applyCarWrite(`Stock body restored · bay ${state.tuneCar}`, (bytes, base) => {
+        equipStockBody(bytes, base, widebody);
+      }, { render: true });
+      return;
+    }
+    const kit = widebody.kits.find((k) => k.name === event.target.value);
     if (!kit) return;
     applyCarWrite(`Widebody ${kit.name} equipped · bay ${state.tuneCar}`, (bytes, base) => {
       N.equipWidebodyAt(bytes, base, kit);
-    });
+    }, { render: true });
     return;
   }
-  const input = e.target.closest('[data-tune-index]');
-  if (!input) return;
+  const input = event.target.closest('[data-tune-index]');
+  if (!input || !input.isConnected) return;
   if (input.value === '') {
-    renderTuning();
+    renderDyno();
     return;
   }
   const value = Number(input.value);
   if (!Number.isFinite(value)) {
-    renderTuning();
+    renderDyno();
     return;
   }
   commitTuneField(Number(input.dataset.tuneIndex), value);
 });
 
-el.revert.addEventListener('click', () => {
-  if (!state.original) return;
-  state.save = new N.CareerSave(state.original.slice());
-  say('Reverted to the loaded bytes', 'ok');
-  showEditor(true);
-  renderReport();
+/* ring drawer */
+el.ringToggle.addEventListener('click', () => {
+  const open = el.ringDrawer.hidden;
+  el.ringDrawer.hidden = !open;
+  el.ringToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+});
+el.ringClear.addEventListener('click', () => {
+  writeRing([]);
+  renderRing();
+  say('Backup ring cleared', 'ok');
 });
 
-el.reset.addEventListener('click', () => {
-  resetState();
-  showEditor(false);
-  renderReport();
-  say('Session cleared', 'ok');
-  say('Load another profile or backup whenever you are ready.', 'dim');
-  updateStatus();
-});
+/* global actions */
+el.revert.addEventListener('click', revertAll);
+el.exportSave.addEventListener('click', download);
 
-/* ---------- workspace theme ---------- */
+document.addEventListener('keydown', (event) => {
+  const mod = event.ctrlKey || event.metaKey;
+  if (mod && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    download();
+    return;
+  }
+  if (mod && event.key.toLowerCase() === 'z') {
+    event.preventDefault();
+    undo();
+    return;
+  }
+  if (event.key === 'Escape' && !el.loadModal.hidden) closeLoad();
+}, true);
+
+/* theme */
 function applyTheme(theme) {
   const dark = theme === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  el.themeToggle.classList.toggle('is-on', dark);
+  el.themeToggle.classList.remove('is-on');
   el.themeToggle.setAttribute('aria-checked', dark ? 'true' : 'false');
   el.themeToggle.setAttribute('aria-label', dark ? 'Switch to light workspace' : 'Switch to dark workspace');
-  if (el.themeLabel) el.themeLabel.textContent = dark ? 'Dark' : 'Light';
+  el.themeLabel.textContent = dark ? 'DARK' : 'LIGHT';
 }
 
-/* ---------- boot ---------- */
-el.clearRoam.checked = localStorage.getItem('nfsu2save.clearRoam') !== 'off';
-el.clearRoam.addEventListener('change', () => {
-  localStorage.setItem('nfsu2save.clearRoam', el.clearRoam.checked ? 'on' : 'off');
-});
+/* boot */
+el.clearRoam.checked = localStorage.getItem(ROAM_KEY) !== 'off';
+syncRoam();
+el.clearRoam.addEventListener('change', syncRoam);
 
-let storedTheme = 'light';
-try { storedTheme = localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch { /* storage may be off */ }
+let storedTheme = 'dark';
+try { storedTheme = localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { /* storage may be off */ }
 applyTheme(storedTheme);
 
 el.themeToggle.addEventListener('click', () => {
@@ -1925,6 +2342,6 @@ el.themeToggle.addEventListener('click', () => {
   try { localStorage.setItem(THEME_KEY, next); } catch { /* storage may be off */ }
 });
 
-syncStageScreen();
+renderRing();
 applyView();
-updateStatus();
+syncTopbar();
