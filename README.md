@@ -124,8 +124,9 @@ edit just carries the modified file.
 
 The nine outrun-unique performance categories (weight reduction, transmission,
 nitrous, engine, turbo, suspension, brakes, ECU, tyres) are independent dwords at
-`+0x2E8`, and each has its own toggle on the `Unique` line. `Unlock All Parts`,
-`Equip Extreme` and `All Cars` set all nine.
+`+0x2E8`, and each is a sliding 0/1 skeuomorphic toggle in the combined
+**Outrun Uniques & Parts** card. `Unlock All Parts`, `Equip Extreme` and
+`All Cars` set all nine.
 
 ## Widebody kits
 
@@ -148,7 +149,8 @@ show the row.
 The Tuning bench reads the same car records the garage cards show. It is one
 page, not a tabbed cockpit: the car's side-view art and the event / preset rack
 sit side by side at the top, the mechanical racks and the dyno curves fill the
-middle, and the uniques, inventory and widebody panels follow underneath. The car
+middle, and the combined uniques & parts card and the widebody panel follow
+underneath. The car
 selector switches to any used car (career slot 1-5 or `GARAGE.DAT` slot 6-25),
 then pick one of the five event
 setups — Circuit, Drag, Drift, Street X, URL. Each setup is 41 raw bytes at
@@ -173,11 +175,12 @@ faders with exact number boxes, and the ECU and turbo maps are 9-point curve
 editors with one LCD cell per point.
 
 The raw 41-byte line above the controls is the exact data read from the save.
-`Stock Setup` writes 100 to all 41 bytes of the selected event, `Max Curve` and
-`Ramp Curve` only move the 18 curve bytes, `Copy To All Events` copies the
-selected setup into all five events, and `All Events Stock` resets every setup.
-The nine outrun-unique dwords at `+0x2E8` are the unique upgrades, shown as one
-toggle per performance category on the `Unique` line. The `Unlock All Parts`,
+`Reset All` (bottom right of the event card) writes 100 to all 41 bytes of the
+selected event. Each curve editor has its own `Stock` / `Ramp` / `Max` buttons
+that only move that map's 18 curve bytes, and `Copy To All` copies the selected
+setup into all five events. The nine outrun-unique dwords at `+0x2E8` are the
+unique upgrades, shown as one 0/1 sliding toggle per performance category in the
+combined card below the car. The `Unlock All Parts`,
 `Equip Extreme`, `Body Kits` and `All Cars` buttons own and/or equip the parts,
 and the `Widebody` row equips a kit where one exists.
 

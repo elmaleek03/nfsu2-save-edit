@@ -21,29 +21,17 @@
             <div class="banner__ibeam">
               <span class="banner__rivets" aria-hidden="true"></span>
 
-              <div class="banner__status">
-                <span class="led led--ok" id="tel-led" aria-hidden="true"></span>
-                <span class="mono banner__save" id="tel-save">NFS Underground 2 · no profile</span>
-                <span class="mono banner__dirty" id="tel-dirty" hidden>• 0 unsaved changes</span>
-              </div>
-
-              <span class="banner__mark">
-                <img class="banner__mark-logo" src="logo-bga.png" alt="" draggable="false" decoding="async" />
-                <span class="banner__mark-type">
-                  <span class="banner__mark-name">BENGKEL MAS AMBA</span>
-                  <span class="banner__mark-sub mono">Tuning House &bull; NFSU2</span>
-                </span>
-              </span>
-
-              <span class="led led--amber" aria-hidden="true"></span>
-            </div>
-
-            <div class="banner__downlights" aria-hidden="true">
-              <span></span><span></span><span></span>
+              <p class="banner__masthead">
+                <span class="banner__mark-name">BENGKEL MAS AMBA</span>
+                <span class="banner__mark-dash" aria-hidden="true">&mdash;</span>
+                <span class="banner__mark-tag">Tempat Tuning Favorit Warga Ngawi Rek &#128569;</span>
+              </p>
             </div>
 
             <div class="banner__facade">
-              <div class="garage-louver-wing garage-louver-wing--left" aria-hidden="true"></div>
+              <div class="banner__downlights" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
 
               <div class="banner__crest">
                 <div class="crest__frame crest__frame--logo">
@@ -57,17 +45,50 @@
                 </div>
               </div>
 
-              <div class="garage-louver-wing garage-louver-wing--right" aria-hidden="true"></div>
-            </div>
+              <div class="banner__bay">
+                <div class="garage-louver-wing garage-louver-wing--right" aria-hidden="true"></div>
 
-            <div class="banner__base">
-              <div class="banner__actions">
-                <button class="hw-btn hw-btn-dark" id="revert" type="button" disabled>Revert</button>
-                <button class="hw-btn hw-btn-amber" id="export-save" type="button">Export Save</button>
-                <button class="rocker" id="theme-toggle" type="button" role="switch" aria-checked="true" aria-label="Switch to light workspace">
-                  <span class="rocker__track" aria-hidden="true"><span class="rocker__knob"></span></span>
-                  <span class="rocker__text" id="theme-label">DARK</span>
-                </button>
+                <div class="banner__console">
+                  <div class="banner__console-status">
+                    <span class="led led--ok" id="tel-led" aria-hidden="true"></span>
+                    <div class="banner__status-copy">
+                      <span class="banner__save" id="tel-save">NFS Underground 2</span>
+                      <span class="banner__status-meta">
+                        <span class="mono banner__save-size" id="tel-size">No profile loaded</span>
+                        <span class="mono banner__dirty" id="tel-dirty" hidden>• 0 unsaved changes</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div class="banner__console-actions">
+                    <button class="hw-btn hw-btn-amber banner__load" id="load-banner" type="button">
+                      <span class="banner__load-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M12 16V4" />
+                          <path d="M8 8l4-4 4 4" />
+                          <path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
+                        </svg>
+                      </span>
+                      <span class="banner__load-text">
+                        <span class="banner__load-title">Load Profile / Backup</span>
+                        <span class="banner__load-sub mono">drop a .profile or .zip</span>
+                      </span>
+                    </button>
+                    <button class="hw-btn hw-btn-amber banner__export" id="export-save" type="button">
+                      <span class="banner__export-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M12 4v12" />
+                          <path d="M7 11l5 5 5-5" />
+                          <path d="M4 20h16" />
+                        </svg>
+                      </span>
+                      <span class="banner__export-text">
+                        <span class="banner__export-title">Download Sekarang!</span>
+                        <span class="banner__export-sub mono">Hasil Tuning Mas Amba</span>
+                      </span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -81,7 +102,6 @@
                 Drop the bare 54,966-byte profile, or the whole nfsu2-web / nfsu2mod backup zip.
                 Parsing, checksums and ZIP rebuilds run in this tab. Nothing is uploaded.
               </p>
-              <button class="hw-btn hw-btn-ivory" id="load-empty-btn" type="button">Load Profile / Backup</button>
             </div>
           </section>
 
@@ -92,7 +112,6 @@
                 <span class="kicker mono">Session</span>
                 <h2 class="card__title">Profile &amp; World</h2>
               </div>
-              <button class="hw-btn hw-btn-ivory" id="load-open" type="button">Load Profile / Backup</button>
             </header>
 
             <div class="session-grid">
@@ -159,8 +178,8 @@
                 <span class="roster__counts mono" id="cars-counts"></span>
               </div>
               <div class="seg-actions" role="group" aria-label="Slot filter">
-                <button class="hw-btn hw-btn-dark is-active" id="filter-career" type="button" aria-pressed="true">Career Slots (1&ndash;5)</button>
-                <button class="hw-btn hw-btn-dark" id="filter-all" type="button" aria-pressed="false">All Slots (1&ndash;25)</button>
+                <button class="hw-btn hw-btn-dark" id="filter-career" type="button" aria-pressed="false">Career Slots (1&ndash;5)</button>
+                <button class="hw-btn hw-btn-dark is-active" id="filter-all" type="button" aria-pressed="true">All Slots (1&ndash;25)</button>
               </div>
             </header>
             <div class="car-grid" id="cars-body"></div>

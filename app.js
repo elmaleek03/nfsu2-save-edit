@@ -12,7 +12,6 @@ const CAR_RECORDS = [0x5868, 0x8022];
 const FINGERPRINT_RANGE = [36, 39266];
 
 const TUNES_KEY = 'nfsu2save.tunes';
-const THEME_KEY = 'nfsu2save.theme';
 const ROAM_KEY = 'nfsu2save.clearRoam';
 const RING_KEY = 'nfsu2save.ring';
 const RING_LIMIT = 15;
@@ -32,7 +31,7 @@ const state = {
   view: 'garage',        // 'garage' | 'workbench'
   tuneCar: null,
   tuneEvent: 0,
-  filter: 'career',      // 'career' | 'all'
+  filter: 'all',          // 'career' | 'all'
   tunes: {},
   rawOpen: false,
   history: [],
@@ -54,14 +53,12 @@ const el = {
 
   telLed: document.getElementById('tel-led'),
   telSave: document.getElementById('tel-save'),
+  telSize: document.getElementById('tel-size'),
   telDirty: document.getElementById('tel-dirty'),
-  revert: document.getElementById('revert'),
   exportSave: document.getElementById('export-save'),
-  themeToggle: document.getElementById('theme-toggle'),
-  themeLabel: document.getElementById('theme-label'),
+  bannerConsole: document.querySelector('.banner__console'),
 
-  loadEmpty: document.getElementById('load-empty-btn'),
-  loadOpen: document.getElementById('load-open'),
+  loadBanner: document.getElementById('load-banner'),
   money: document.getElementById('money'),
   name: document.getElementById('name'),
   creditsPresets: document.getElementById('credits-presets'),
@@ -276,8 +273,11 @@ async function loadFile(file) {
     if (isZip) await loadZip(file);
     else if (isSave) await loadProfile(file);
     else throw new N.SaveError('not a career save or a zip archive');
+    closeLoad();
+    return true;
   } catch (err) {
     say(err.message, 'err');
+    return false;
   }
 }
 
@@ -578,10 +578,13 @@ function setLed(node, ok) {
 
 function syncTopbar() {
   const save = state.save;
-  if (!save) {
-    el.telSave.textContent = 'NFS Underground 2 · no profile';
+  const empty = !save;
+  el.exportSave.hidden = empty;
+  if (el.bannerConsole) el.bannerConsole.classList.toggle('is-empty', empty);
+  if (empty) {
+    el.telSave.textContent = 'NFS Underground 2';
+    el.telSize.textContent = 'No profile loaded';
     el.telDirty.hidden = true;
-    el.revert.disabled = true;
     setLed(el.telLed, false);
     el.telLed.classList.remove('led--bad');
     el.telLed.classList.add('led--ok');
@@ -589,12 +592,12 @@ function syncTopbar() {
     return;
   }
   el.telLed.style.opacity = '';
-  el.telSave.textContent = `NFS Underground 2 / ${save.name || 'unnamed'} · ${num(save.size)} B`;
+  el.telSave.textContent = `NFS Underground 2 / ${save.name || 'unnamed'}`;
+  el.telSize.textContent = `Profile · ${num(save.size)} B`;
   const { dirty } = diffInfo();
   const count = dirty ? Math.max(1, state.edits) : 0;
   el.telDirty.hidden = !dirty;
   el.telDirty.textContent = `• ${count} unsaved change${count === 1 ? '' : 's'}`;
-  el.revert.disabled = !dirty;
 }
 
 function syncSession() {
@@ -741,25 +744,11 @@ function carTune(index) {
   return state.save ? state.save.slotTune(index) : null;
 }
 
-function carPerformance(index) {
-  if (isGarageSlot(index)) {
-    return state.garageBytes ? N.readPerformanceAt(state.garageBytes, N.garageBase(index)) : null;
-  }
-  return state.save ? N.readPerformanceAt(state.save.bytes, N.careerBase(index)) : null;
-}
-
 function carUniques(index) {
   if (isGarageSlot(index)) {
     return state.garageBytes ? N.readUniquesAt(state.garageBytes, N.garageBase(index)) : null;
   }
   return state.save ? N.readUniquesAt(state.save.bytes, N.careerBase(index)) : null;
-}
-
-function carUnlock(index) {
-  if (isGarageSlot(index)) {
-    return state.garageBytes ? N.readUnlockAt(state.garageBytes, N.garageBase(index)) : null;
-  }
-  return state.save ? N.readUnlockAt(state.save.bytes, N.careerBase(index)) : null;
 }
 
 function carDetail(index) {
@@ -998,7 +987,6 @@ function renderWorkbench() {
   syncWorkbenchHeader();
 
   renderDyno();
-  renderParts();
 }
 
 function renderDyno() {
@@ -1029,24 +1017,28 @@ function renderDyno() {
 
   const rack = tuneNode('div', 'wb-hero__rack');
 
-  const eventRow = tuneNode('div', 'toolbar-row');
-  eventRow.appendChild(tuneNode('span', 'toolbar-label', 'Event'));
+  const rackHead = tuneNode('div', 'wb-hero__rack-head');
+  rackHead.append(
+    tuneNode('span', 'wb-hero__rack-kicker', 'Tuning Event'),
+    tuneNode('span', 'wb-hero__rack-badge', `${String(state.tuneEvent + 1).padStart(2, '0')} / ${N.SETUP_COUNT}`),
+  );
+  rack.appendChild(rackHead);
+
   const eventStrip = tuneNode('div', 'event-strip');
   N.SETUP_NAMES.forEach((name, index) => {
     const eventSetup = tune.setups[index].bytes;
     const modified = eventSetup.some((value) => value !== N.NEUTRAL_BYTE);
-    const button = tuneNode('button', `hw-btn hw-btn-dark event-btn${index === state.tuneEvent ? ' is-active' : ''}${modified ? ' is-dirty' : ''}`, name);
+    const button = tuneNode('button', `hw-btn hw-btn-dark event-btn${index === state.tuneEvent ? ' is-active' : ''}${modified ? ' is-dirty' : ''}`);
     button.type = 'button';
     button.dataset.tuneEvent = String(index);
     button.setAttribute('aria-pressed', index === state.tuneEvent ? 'true' : 'false');
     button.title = modified ? `${name} differs from stock (100)` : `${name} is stock (100)`;
     const led = tuneNode('span', 'led');
     led.setAttribute('aria-hidden', 'true');
-    button.appendChild(led);
+    button.append(tuneNode('span', 'event-btn__name', name), led);
     eventStrip.appendChild(button);
   });
-  eventRow.appendChild(eventStrip);
-  rack.appendChild(eventRow);
+  rack.appendChild(eventStrip);
 
   const presetRow = tuneNode('div', 'wb-hero__presets');
   const presetSelect = document.createElement('select');
@@ -1075,14 +1067,14 @@ function renderDyno() {
   presetRow.appendChild(rawButton);
   rack.appendChild(presetRow);
 
-  const bulk = tuneNode('div', 'toolbar-row wb-hero__bulk');
-  bulk.append(
-    tuneButton('event-stock', 'Stock Setup', 'All 41 bytes of this event to 100', '', 'reset'),
-    tuneButton('event-max', 'Max Curve', 'ECU and turbo points of this event to 200', '', 'curve'),
-    tuneButton('event-ramp', 'Ramp Curve', 'ECU and turbo rise from 100 to 200 across the 9 points', '', 'curve'),
-    tuneButton('event-copy-all', 'Copy To All Events', "Write this event's 41 bytes into all five setups", '', 'copy'),
+  const foot = tuneNode('div', 'wb-hero__foot');
+  const footActions = tuneNode('div', 'wb-hero__foot-actions');
+  footActions.append(
+    tuneButton('event-copy-all', 'Copy To All', "Write this event's 41 bytes into all five setups", '', 'copy'),
+    tuneButton('event-stock', 'Reset All', 'All 41 bytes of this event back to 100 (stock)', 'hw-btn-amber', 'reset'),
   );
-  rack.appendChild(bulk);
+  foot.append(tuneNode('span', 'wb-hero__hint mono', '100 stock · 200 max'), footActions);
+  rack.appendChild(foot);
   hero.appendChild(rack);
   body.appendChild(hero);
 
@@ -1126,6 +1118,10 @@ function renderDyno() {
   }
   grid.appendChild(right);
   body.appendChild(grid);
+
+  /* uniques, inventory actions and widebody stay under the car in their own
+     cards; re-rendering the dyno must always rebuild them too. */
+  renderParts();
 }
 
 function tuneControl(index, label, value) {
@@ -1168,10 +1164,15 @@ function tuneCurve(curve, values, iconKey) {
   const title = tuneNode('div', 'curve-box__title');
   title.append(iconNode(iconKey), tuneNode('span', '', curve.label));
   const patterns = tuneNode('div', 'curve-patterns');
-  for (const [pattern, label] of [['stock', 'Stock 100'], ['ramp', 'Ramp'], ['flat', 'Flat 200']]) {
+  for (const [pattern, label, hint] of [
+    ['stock', 'Stock', 'Set all nine points to 100'],
+    ['ramp', 'Ramp', 'Rise from 100 to 200 across the nine points'],
+    ['flat', 'Max', 'Set all nine points to 200'],
+  ]) {
     const button = tuneNode('button', 'hw-btn hw-btn-dark hw-btn-xs', label);
     button.type = 'button';
     button.dataset.curvePattern = pattern;
+    button.title = hint;
     patterns.appendChild(button);
   }
   head.append(title, patterns);
@@ -1347,83 +1348,105 @@ function renderParts() {
 
   const uniqueValues = carUniques(slot.index) || [];
   const uniqueCount = uniqueValues.filter(Boolean).length;
-  const perf = carPerformance(slot.index);
-  const unlock = carUnlock(slot.index);
 
   const layout = tuneNode('div', 'parts-layout');
 
-  /* uniques */
-  const uniquePanel = tuneNode('section', 'hw-panel');
-  const uniqueHead = tuneNode('header', 'hw-panel__head');
-  const uniqueTitle = tuneNode('h3', 'hw-panel__title');
-  uniqueTitle.append(iconNode('star'), tuneNode('span', '', 'Outrun Unique Upgrades'));
-  uniqueHead.append(
-    uniqueTitle,
+  /* one card: nine vintage radio keys + four cockpit switches */
+  const panel = tuneNode('section', 'hw-panel parts-panel');
+  const head = tuneNode('header', 'hw-panel__head');
+  const title = tuneNode('h3', 'hw-panel__title');
+  title.append(iconNode('star'), tuneNode('span', '', 'Outrun Uniques & Parts'));
+  head.append(
+    title,
     tuneButton('unique-all', uniqueCount === N.UNIQUE_PERF_PARTS.length ? 'Clear All Uniques' : 'Toggle All Uniques',
-      'Set or clear all nine unique performance categories', '', 'star'),
+      'Set or clear all nine unique performance categories', 'hw-btn-dark', 'star'),
   );
-  uniquePanel.appendChild(uniqueHead);
+  panel.appendChild(head);
 
-  const uniqueBody = tuneNode('div', 'hw-panel__body');
-  const uniqueGrid = tuneNode('div', 'unique-grid');
+  const panelBody = tuneNode('div', 'hw-panel__body parts-panel__body');
+  const consoleGrid = tuneNode('div', 'parts-console');
+
+  /* one card: sliding skeuomorphic toggles for uniques + parts commands */
+  const uniqueSide = tuneNode('div', 'parts-console__side');
+  uniqueSide.appendChild(tuneNode('span', 'parts-console__label mono', 'Unique Performance'));
+
+  const makeSkeuoToggle = (opts) => {
+    const shell = tuneNode('label', `skeuo-toggle${opts.checked ? ' is-on' : ''}`);
+    if (opts.title) shell.title = opts.title;
+
+    const name = tuneNode('span', 'skeuo-toggle__name', opts.label);
+
+    const wrapper = tuneNode('span', 'toggle-wrapper');
+
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.className = 'toggle-checkbox';
+    input.checked = !!opts.checked;
+    input.dataset.tuneAct = opts.act;
+    if (opts.uniqueIndex !== undefined) input.dataset.uniqueIndex = String(opts.uniqueIndex);
+    input.setAttribute('role', 'switch');
+    input.setAttribute('aria-label', opts.ariaLabel || opts.label);
+
+    const container = tuneNode('span', 'toggle-container');
+    const button = tuneNode('span', 'toggle-button');
+    const circles = tuneNode('span', 'toggle-button-circles-container');
+    for (let i = 0; i < 12; i++) circles.appendChild(tuneNode('span', 'toggle-button-circle'));
+    button.appendChild(circles);
+    container.appendChild(button);
+
+    const bit = tuneNode('span', 'skeuo-toggle__bit');
+    bit.setAttribute('aria-hidden', 'true');
+
+    wrapper.append(input, container, bit);
+    shell.append(name, wrapper);
+    return shell;
+  };
+
+  const uniqueGrid = tuneNode('div', 'unique-toggle-grid');
   for (const part of N.UNIQUE_PERF_PARTS) {
     const on = !!uniqueValues[part.index];
-    const card = tuneNode('button', `unique-card${on ? ' is-on' : ''}`);
-    card.type = 'button';
-    card.dataset.tuneAct = 'unique';
-    card.dataset.uniqueIndex = String(part.index);
-    card.setAttribute('aria-pressed', on ? 'true' : 'false');
-    card.title = `${on ? 'Clear' : 'Set'} the ${part.label} unique performance flag`;
-
-    const top = tuneNode('span', 'unique-card__top');
-    const name = tuneNode('span', 'unique-card__name');
-    name.append(iconNode(part.key === 'weight' ? 'weight' : part.key), tuneNode('span', '', part.label));
-    const badge = tuneNode('span', 'unique-card__state', on ? 'ON' : 'OFF');
-    top.append(name, badge);
-
-    const track = tuneNode('span', 'unique-card__track');
-    track.appendChild(tuneNode('span', 'unique-card__fill'));
-    card.append(top, track);
-    uniqueGrid.appendChild(card);
+    uniqueGrid.appendChild(makeSkeuoToggle({
+      act: 'unique',
+      uniqueIndex: part.index,
+      checked: on,
+      label: part.label,
+      ariaLabel: `${part.label} unique performance`,
+      title: `${on ? 'Clear' : 'Set'} the ${part.label} unique performance flag`,
+    }));
   }
-  uniqueBody.appendChild(uniqueGrid);
-  uniquePanel.appendChild(uniqueBody);
-  layout.appendChild(uniquePanel);
+  uniqueSide.appendChild(uniqueGrid);
+  consoleGrid.appendChild(uniqueSide);
 
-  /* inventory */
-  const invPanel = tuneNode('section', 'hw-panel');
-  const invHead = tuneNode('header', 'hw-panel__head');
-  const invTitle = tuneNode('h3', 'hw-panel__title');
-  invTitle.append(iconNode('parts'), tuneNode('span', '', 'Inventory & 420-Byte Unlock Table'));
-  invHead.appendChild(invTitle);
-  invPanel.appendChild(invHead);
+  /* parts commands: momentary switches that fire the command */
+  const actionSide = tuneNode('div', 'parts-console__side parts-console__side--actions');
+  actionSide.appendChild(tuneNode('span', 'parts-console__label mono', 'Parts Commands'));
 
-  const invBody = tuneNode('div', 'hw-panel__body');
-  const counters = tuneNode('div', 'inventory-row');
-  const addCounter = (label, value) => {
-    const cell = tuneNode('div', 'counter');
-    cell.append(tuneNode('span', 'counter__label', label), tuneNode('span', 'counter__value', value));
-    counters.appendChild(cell);
+  const cockpit = tuneNode('div', 'command-toggle-grid');
+  const addCommandToggle = (act, label, hint) => {
+    cockpit.appendChild(makeSkeuoToggle({
+      act,
+      label,
+      ariaLabel: label,
+      title: hint,
+      checked: false,
+    }));
   };
-  addCounter('Shop Stock', perf ? `${perf.bought}/${perf.buyable}` : '—');
-  addCounter('Unlock Table', unlock ? `${unlock.total}/${unlock.size}` : '—');
-  addCounter('Body Bitmask', unlock ? `${unlock.body}/${N.UNLOCK_SIZES.body}` : '—');
-  invBody.appendChild(counters);
+  addCommandToggle('unlock-all', 'Unlock All Parts',
+    'Own every part, equip the extreme performance package and set all nine unique dwords');
+  addCommandToggle('equip-extreme', 'Equip Extreme',
+    'Enable every active performance flag and set all nine uniques, leaving ownership as is');
+  addCommandToggle('unlock-body', 'Body Kits',
+    'Write 0xFF to the body-part unlock bytes');
+  addCommandToggle('unlock-every-car', 'All Cars',
+    'Own and equip every car in use');
+  actionSide.appendChild(cockpit);
+  consoleGrid.appendChild(actionSide);
 
-  const actions = tuneNode('div', 'action-row');
-  actions.append(
-    tuneButton('unlock-all', 'Unlock All Parts', 'Own every part, equip the extreme performance package and set all nine unique dwords', 'hw-btn-amber', 'star'),
-    tuneButton('equip-extreme', 'Equip Extreme', 'Enable every active performance flag and set all nine uniques, leaving ownership as is', '', 'engine'),
-    tuneButton('unlock-body', 'Body Kits', 'Write 0xFF to the body-part unlock bytes', '', 'body'),
-    tuneButton('unlock-every-car', 'All Cars', 'Own and equip every car in use', '', 'grid'),
-  );
-  invBody.appendChild(actions);
-  invBody.appendChild(tuneNode('p', 'parts-note',
-    'Shop Stock counts the 56 purchase bits. Unlock Table counts the 420 sparse ownership bytes '
-    + '(body 220, specialities 80, graphics 112, performance 8). Body Bitmask is the 220-body slice. '
-    + 'Career writes re-link the GARAGE.DAT fingerprint on export; garage-slot writes carry the edited file.'));
-  invPanel.appendChild(invBody);
-  layout.appendChild(invPanel);
+  panelBody.appendChild(consoleGrid);
+  panelBody.appendChild(tuneNode('p', 'parts-note parts-note--single',
+    'Career writes re-link the GARAGE.DAT fingerprint on export; garage-slot writes carry the edited file.'));
+  panel.appendChild(panelBody);
+  layout.appendChild(panel);
 
   /* widebody */
   const asset = N.carName(slot.carType);
@@ -1965,18 +1988,6 @@ function saveAs(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-function revertAll() {
-  if (!state.original) return;
-  blurActive();
-  state.save = new N.CareerSave(state.original.slice());
-  state.garageBytes = state.garageOriginal ? state.garageOriginal.slice() : null;
-  refreshGarage();
-  state.history = [];
-  state.edits = 0;
-  renderAll();
-  say('Reverted to the loaded bytes', 'ok');
-}
-
 function resetState() {
   state.file = null;
   state.kind = null;
@@ -1991,7 +2002,7 @@ function resetState() {
   state.view = 'garage';
   state.tuneCar = null;
   state.tuneEvent = 0;
-  state.filter = 'career';
+  state.filter = 'all';
   state.history = [];
   state.edits = 0;
   state.rawOpen = false;
@@ -2066,8 +2077,7 @@ function nudgeStage(delta) {
 /* =========================================================
    wiring
    ========================================================= */
-el.loadEmpty.addEventListener('click', openLoad);
-el.loadOpen.addEventListener('click', openLoad);
+el.loadBanner.addEventListener('click', openLoad);
 el.modalClose.addEventListener('click', closeLoad);
 el.loadModal.addEventListener('click', (event) => { if (event.target === el.loadModal) closeLoad(); });
 
@@ -2084,21 +2094,41 @@ el.file.addEventListener('change', () => {
   loadFile(file);
 });
 
+/* Drag & drop: accept a dropped save anywhere on the page. The modal is only
+   closed once the file has actually loaded, so a drop never leaves the loader
+   sitting on top of an already-open save. */
+let dragDepth = 0;
+
+function dragHasFiles(event) {
+  const types = event.dataTransfer && event.dataTransfer.types;
+  return !!types && Array.from(types).includes('Files');
+}
+
 document.addEventListener('dragenter', (event) => {
+  if (!dragHasFiles(event)) return;
   event.preventDefault();
+  dragDepth += 1;
   el.dropzone.classList.add('is-over');
 });
-document.addEventListener('dragover', (event) => { event.preventDefault(); });
-document.addEventListener('dragleave', (event) => {
-  if (event.relatedTarget) return;
-  el.dropzone.classList.remove('is-over');
+
+document.addEventListener('dragover', (event) => {
+  if (!dragHasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
 });
+
+document.addEventListener('dragleave', (event) => {
+  if (!dragHasFiles(event)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) el.dropzone.classList.remove('is-over');
+});
+
 document.addEventListener('drop', (event) => {
   event.preventDefault();
+  dragDepth = 0;
   el.dropzone.classList.remove('is-over');
   const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
   if (!file) return;
-  if (el.loadModal.hidden) openLoad();
   loadFile(file);
 });
 
@@ -2225,8 +2255,26 @@ el.wbDyno.addEventListener('click', (event) => {
     renderDyno();
     return;
   }
-  const act = event.target.closest('button[data-tune-act]');
-  if (act) handleTuneAct(act.dataset.tuneAct, act);
+  const act = event.target.closest('[data-tune-act]');
+  if (!act) return;
+
+  const name = act.dataset.tuneAct;
+  const commands = ['unlock-all', 'equip-extreme', 'unlock-body', 'unlock-every-car'];
+  if (act.classList.contains('toggle-checkbox') && commands.includes(name)) {
+    if (act.dataset.busy) return;
+    act.dataset.busy = '1';
+    /* let the momentary switch visibly throw to 1 before the write re-renders it */
+    window.setTimeout(() => {
+      handleTuneAct(name, act);
+      if (act.isConnected) {
+        act.checked = false;
+        delete act.dataset.busy;
+      }
+    }, 650);
+    return;
+  }
+
+  handleTuneAct(name, act);
 });
 
 el.wbDyno.addEventListener('dblclick', (event) => {
@@ -2299,7 +2347,6 @@ el.ringClear.addEventListener('click', () => {
 });
 
 /* global actions */
-el.revert.addEventListener('click', revertAll);
 el.exportSave.addEventListener('click', download);
 
 document.addEventListener('keydown', (event) => {
@@ -2317,30 +2364,10 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !el.loadModal.hidden) closeLoad();
 }, true);
 
-/* theme */
-function applyTheme(theme) {
-  const dark = theme === 'dark';
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  el.themeToggle.classList.remove('is-on');
-  el.themeToggle.setAttribute('aria-checked', dark ? 'true' : 'false');
-  el.themeToggle.setAttribute('aria-label', dark ? 'Switch to light workspace' : 'Switch to dark workspace');
-  el.themeLabel.textContent = dark ? 'DARK' : 'LIGHT';
-}
-
 /* boot */
 el.clearRoam.checked = localStorage.getItem(ROAM_KEY) !== 'off';
 syncRoam();
 el.clearRoam.addEventListener('change', syncRoam);
-
-let storedTheme = 'dark';
-try { storedTheme = localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { /* storage may be off */ }
-applyTheme(storedTheme);
-
-el.themeToggle.addEventListener('click', () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  applyTheme(next);
-  try { localStorage.setItem(THEME_KEY, next); } catch { /* storage may be off */ }
-});
 
 renderRing();
 applyView();

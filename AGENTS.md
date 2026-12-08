@@ -50,62 +50,85 @@ not behind a second tab.
 - There is **no global top bar and no footer**. The shell is one column:
   banner → main view → diagnostics strip.
 - The banner (`#view-garage` → `.garage-arch-banner`) is the header:
-  - `.banner__ibeam` holds the session LED + `#tel-save` / `#tel-dirty` on the
-    left and the **BENGKEL MAS AMBA** wordmark + logo on the right.
-  - `.banner__facade` is the poster: louver wings, centre crest with
-    `logo-bga.png`, three downlights.
-  - `.banner__base` holds `#revert`, `#export-save`, `#theme-toggle`. These are
-    the only global controls; keep them inside the banner.
+  - `.banner__ibeam` is a single-line masthead on the left:
+    **BENGKEL MAS AMBA — Tempat Tuning Favorit Warga Ngawi Rek 😹**. No logo or
+    session status lives in this strip.
+  - `.banner__facade` is two columns: the `logo-bga.png` crest on the left and
+    the `.banner__bay` garage door on the right (wider column). The left louver
+    wing is gone.
+  - `.banner__bay` holds the ribbed door texture with `.banner__console`
+    floating over it. The console is the only global control surface:
+    `#tel-save` (big "NFS Underground 2 / <name>"), `#tel-size` (small
+    "Profile · <bytes> B"), `#tel-dirty`, `#load-banner`, `#export-save`.
+  - `#export-save` reads **Download Sekarang! / Hasil Tuning Mas Amba** and uses
+    a large download icon. There is **no Revert button and no theme toggle**.
+  - Empty state: `#export-save` is hidden, the console gets `.is-empty` and only
+    the load button remains. Once a save loads, both actions show.
+- Drag & drop is accepted anywhere on the page; `loadFile()` closes the load
+  modal only after a successful parse, so a dropped file never leaves the
+  loader open over an already-loaded save.
 - Diagnostics strip (`#diagnostics`) stays at the bottom, above the fold on a
   loaded save only.
 
 ### Garage view
 
 - Idle card (`#idle-card`) until a file loads; `#session-card` and
-  `#roster-card` are `hidden` until then.
+  `#roster-card` are `hidden` until then. The idle card has no own load button —
+  the banner is the only loader.
 - Session card: credits (LCD + `1M/10M/99M/Max`), driver, stage
   (`#stage-value`, `#stage-up` / `#stage-down`), clear-roam rocker. No Apply
   buttons — every field commits live.
 - Roster card: `#cars-head`, `#cars-counts`, slot filter buttons
-  (`#filter-career` / `#filter-all`) and `.car-grid` (`#cars-body`).
-- Each `.car-card` has slot/state, `.car-card__art` (172 px tall, holds
-  `.car-art` or the SVG fallback), name/asset, stat bars, parts/uniques/widebody
-  foot and an `Open Tune` button.
+  (`#filter-career` / `#filter-all`) and `.car-grid` (`#cars-body`). The default
+  filter is **All Slots (1–25)**, not career slots.
+- Each `.car-card` has slot/state, `.car-card__art`, name/asset, stat bars,
+  parts/uniques/widebody foot and an `Open Tune` button.
 - Clicking the card calls `openWorkbench(index)`; empty slots render as dashed
   cards.
 
 ### Car workbench
 
 - `#view-workbench` = sticky `.wb-head` (Back, `<`/`>`/select cycle, `#wb-meta`)
-  plus one panel, `#wb-dyno`. There are **no sub-tabs**: `renderWorkbench()`
-  calls `renderDyno()` and then `renderParts()`, both appending into `#wb-dyno`.
+  plus one panel, `#wb-dyno`. There are **no sub-tabs**: `renderDyno()` appends
+  the dyno and then calls `renderParts()` into the same `#wb-dyno`.
 - `renderDyno()` builds, in order:
   1. `.wb-hero` — two columns: `.wb-hero__art` (big car art + name/asset
-     caption) and `.wb-hero__rack` (five event keys `data-tune-event`, preset
-     select `#tune-preset`, `Save Preset`, `Raw Hex` toggle, bulk actions
-     Stock Setup / Max Curve / Ramp Curve / Copy To All Events).
+     caption) and `.wb-hero__rack` (a vertical list of five bold event keys
+     `data-tune-event`, preset select `#tune-preset`, `Save Preset`, `Raw Hex`
+     toggle, `Copy To All`, and a bottom-right `Reset All`).
   2. `.raw-drawer` (`#tune-raw`), hidden unless `state.rawOpen`.
   3. `.dyno-grid` — left: collapsible scalar racks (suspension, drivetrain,
-     nitrous, tires & brakes, aero); right: the two 9-point curve editors.
-- `renderParts()` appends the uniques switchboard (nine `unique-card`s),
-  inventory/unlock counters + `Unlock All Parts` / `Equip Extreme` / `Body Kits`
-  / `All Cars`, and the widebody selector (`#tune-widebody`) when the car has a
-  kit — all inline under the dyno, never behind a tab.
+     nitrous, tires & brakes, aero); right: the two 9-point curve editors, each
+     with its own `Stock` / `Ramp` / `Max` buttons.
+- `renderParts()` appends **one** card, `Outrun Uniques & Parts`, with two
+  columns: nine latching `.skeuo-toggle` switches (0/1 bit, real checkbox) for
+  the outrun uniques and four momentary `.skeuo-toggle` commands
+  (`Unlock All Parts`, `Equip Extreme`, `Body Kits`, `All Cars`). The command
+  switch throws to 1 for 650 ms, fires the one-way write, then re-renders back
+  to 0; it is not a data-reversing toggle. There are no stock/unlock/body
+  counters; a single small `.parts-note--single` line explains the GARAGE.DAT
+  fingerprint. The widebody selector (`#tune-widebody`) stays a separate card
+  when the car has a kit — all inline under the dyno, never behind a tab.
+- **Every `renderDyno()` re-renders `renderParts()` too.** Do not call
+  `renderParts()` separately from `renderWorkbench()` or event/raw toggles will
+  drop the parts cards.
 - Interactions are delegated on `#wb-dyno` only (click / change / input /
   dblclick). Anything new that belongs to the workbench must live inside it.
 - `state.wbTab` and the tab markup are gone; do not reintroduce them.
 
 ### Theme
 
-- `data-theme="dark"` is the default on `<html>`; the rocker in the banner
-  switches to `light`.
-- `nfsu2save.theme` in `localStorage`.
-- Dark theme is the matte anodized chassis + amber accent; light theme is the
-  aluminium bench in a dark surround.
+- The UI is **dark-only** now: `data-theme="dark"` on `<html>`, no toggle, no
+  `nfsu2save.theme` read/write. The `[data-theme="light"]` tokens still exist in
+  `styles.css` but are not reachable from the UI.
+- Dark theme is the matte anodized chassis + amber accent.
 - CSS tokens live in `:root` and `[data-theme="light"]` in `styles.css`.
 - Typography is three self-hosted variable fonts: **Saira** (`--body`),
   **Orbitron** (`--display`, wordmark and headings only) and **JetBrains Mono**
   (`--mono`). Do not add external font/CDN requests.
+- Support text should stay readable: avoid reverting the bumped `module__note`,
+  `car-card__summary`, `counter__label`, `counter__value`, `parts-note`,
+  `unique-card__name` and diagnostics sizes back to 8–9 px.
 
 ## Save-format facts used by the code
 
@@ -284,6 +307,23 @@ State of the work as of this commit:
   covers the four new cars and is listed in `blueprint-prompts-missing.md`.
 - **UI revamp** (BGA bench) is in place: banner-as-header, no top bar, no footer,
   single-page workbench with the car art hero, taller home cards.
+- **Banner follow-up**: single-line masthead, two-column facade (crest + wide
+  garage door), floating control console over the door texture, dark-only with
+  no theme toggle, no Revert, empty state shows only the load action, export is
+  **Download Sekarang! / Hasil Tuning Mas Amba**, and the roster defaults to all
+  25 slots.
+- **Tuning follow-up**: the unique/inventory cards were merged into one
+  `Outrun Uniques & Parts` card. The nine uniques are latching 0/1 sliding
+  skeuomorphic toggles (real checkbox + amber track + knurled button); the four
+  one-way commands are momentary 0→1 switches that fire, then return to 0.
+  No stock/unlock/body counters remain. Event keys are bold vertical keys,
+  `Reset All` sits bottom-right, and each curve carries its own Stock/Ramp/Max
+  buttons.
+- **Interaction fixes**: dropping a save anywhere now closes the loader on a
+  successful parse; `renderDyno()` rebuilds `renderParts()` so uniques/inventory
+  no longer vanish after event or Raw Hex toggles; support text sizes were
+  raised (`module__note`, `car-card__summary`, counters, `parts-note`,
+  diagnostics).
 - **Typography** is Saira + Orbitron + JetBrains Mono; Chakra Petch and Michroma
   were removed and must not come back.
 - **Known follow-ups**: the banner logo still reads "Bayview Garage Amba" (art
@@ -294,6 +334,6 @@ State of the work as of this commit:
 
 - Branch: `main`
 - Remote: `origin` → `https://github.com/elmaleek03/nfsu2-save-edit.git`
-- HEAD: `48d155f garage: per-car blueprint art, recompiled car table, BGA bench UI`
+- HEAD: current `main` tip (the banner, workbench and toggle revamp above).
 - `AGENTS.md`, `blueprint-prompts*.md`, `blueprint-car-asset/`, `car-art/`,
-  `car-art.js`, `tools/` are new in this commit.
+  `car-art.js`, `tools/` landed in the BGA bench commit and remain tracked.
