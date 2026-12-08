@@ -13,8 +13,9 @@ rsync -av --exclude test --exclude _harness.html \
 ```
 
 Or `git` / `scp` — anything that lands the folder whole. The build needs
-`index.html styles.css core.js widebody.js app.js favicon.svg fonts/ nginx.conf Dockerfile`
-and, on the VPS, `docker-compose.yml`.
+`index.html styles.css core.js widebody.js car-art.js app.js favicon.svg
+logo-bga.png fonts/ car-art/ nginx.conf Dockerfile` and, on the VPS,
+`docker-compose.yml`.
 
 ## 2. Start it
 
@@ -23,6 +24,7 @@ cd /opt/nfsu2-save-editor
 docker compose up -d --build
 docker compose ps
 curl -s http://127.0.0.1:8007/healthz   # -> ok
+curl -sI http://127.0.0.1:8007/logo-bga.png | head -n 1   # -> HTTP/1.1 200 OK
 ```
 
 Open `http://YOUR-VPS-IP:8007/`. The container is `nginx-unprivileged:1.27-alpine`
