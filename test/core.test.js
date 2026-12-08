@@ -62,6 +62,7 @@ async function main() {
   // car names come from the game's own asset names
   assert.equal(N.bStringHash('240SX'), 0x0150fb80);
   assert.equal(N.carName(0x0150fb80), '240SX');
+  assert.equal(N.carName(0x3da71672), 'R5TURBO');
   assert.equal(N.carName(0xdeadbeef), null);
   const usedCareer = save.slots().filter((s) => s.used);
   const named = usedCareer.filter((s) => N.carName(s.carType));
@@ -169,6 +170,7 @@ async function main() {
   // garage fingerprint must not move (money lives outside the hashed range)
   const folder = entry.name.slice(0, entry.name.lastIndexOf('/'));
   const garageEntry = redo.entries.find((e) => e.name === `${folder}/GARAGE.DAT`);
+  const originalGarageEntry = zip.entries.find((e) => e.name === `${folder}/GARAGE.DAT`);
   if (garageEntry) {
     const garage = N.readGarage(await N.entryBytes(redo, garageEntry));
     assert.equal(N.fnv1a64(edited.bytes, 36, 39266), garage.fingerprint);
@@ -184,7 +186,7 @@ async function main() {
     // a money edit must not disturb the car records of the garage file
     assert.deepEqual(
       Buffer.from(await N.entryBytes(redo, garageEntry)),
-      Buffer.from(await N.entryBytes(zip, garageEntry)),
+      Buffer.from(await N.entryBytes(zip, originalGarageEntry)),
       'GARAGE.DAT changed during a money edit',
     );
     ok('GARAGE.DAT is byte-identical after the edit');
@@ -192,14 +194,14 @@ async function main() {
     // a car edit does move the fingerprint, so the re-link has to work
     const fpTuned = N.garageFingerprint(scratch.bytes);
     assert.notEqual(fpTuned, garage.fingerprint, 'car edit should change the fingerprint');
-    const relinked = N.writeGarageFingerprint(await N.entryBytes(zip, garageEntry), fpTuned);
+    const relinked = N.writeGarageFingerprint(await N.entryBytes(zip, originalGarageEntry), fpTuned);
     const gv = new DataView(relinked.buffer, relinked.byteOffset, relinked.byteLength);
     assert.equal(gv.getUint32(8, true), Number(fpTuned & 0xffffffffn));
     assert.equal(gv.getUint32(12, true), Number((fpTuned >> 32n) & 0xffffffffn));
     ok('garage fingerprint re-link rewrites both halves');
 
     // garage slots 6-25 tune through the same helpers, at their own base
-    const gBytes = await N.entryBytes(zip, garageEntry);
+    const gBytes = await N.entryBytes(zip, originalGarageEntry);
     const gBase = N.garageBase(N.GARAGE_FIRST_SLOT);
     const gTune = N.readTuneAt(gBytes, gBase);
     assert.equal(gTune.setups.length, N.SETUP_COUNT);
@@ -221,20 +223,16 @@ async function main() {
     assert.equal(outside, 0, 'garage tuning touched bytes outside the curves/uniques');
     ok(`garage slot ${N.GARAGE_FIRST_SLOT} tunes through the shared helpers`);
 
-    // cross-file swap: GARAGE.DAT header pointers follow the car
-    const gb = gBytes.slice();
-    const mixed = new N.CareerSave(bytes.slice());
-    const garageHandle = N.slotHandle(gb, N.garageBase(6));
-    const careerHandle = N.slotHandle(mixed.bytes, N.careerBase(1));
-    N.swapRecords({ bytes: mixed.bytes, base: N.careerBase(1) }, { bytes: gb, base: N.garageBase(6) });
-    const movedPointers = N.retargetGarageHandles(gb, careerHandle, garageHandle);
-    assert.ok(movedPointers >= 1, 'no header pointer followed the swap');
-    const hv = new DataView(gb.buffer, gb.byteOffset, gb.byteLength);
-    for (const off of [16, 20, 24]) {
-      const value = hv.getUint32(off, true);
-      assert.ok(value === 0 || value === careerHandle || value === garageHandle, 'header points at a foreign slot');
+    // the last record ends exactly at the file end: its payload is 8 bytes shorter
+    if (garage.count >= 20) {
+      const lastBase = N.garageBase(N.GARAGE_FIRST_SLOT + garage.count - 1);
+      assert.ok(lastBase + N.GARAGE_RECORD - 8 <= gBytes.length, 'last slot runs past GARAGE.DAT');
+      assert.ok(N.readTuneAt(gBytes, lastBase), 'last garage slot is unreadable');
+      const lastCopy = gBytes.slice();
+      N.setUniquesAt(lastCopy, lastBase, true);
+      assert.equal(N.readTuneAt(lastCopy, lastBase).uniques.filter(Boolean).length, 9);
+      ok(`garage slot ${N.GARAGE_FIRST_SLOT + garage.count - 1} (last record) is readable and writable`);
     }
-    ok(`career <-> garage swap retargeted ${movedPointers} header pointer(s)`);
   }
 
   // a rename has to carry the zip entries with it, or the site keeps the old profile
@@ -280,21 +278,6 @@ async function main() {
   assert.equal(Buffer.from(roam.bytes).toString('latin1'), 'sound = on\nhorn = klaxon\n');
   ok('roam overrides are dropped from settings.ini');
 
-  // rearranging: payloads swap, each slot keeps its own CAREER_SLOT handle
-  const box = new N.CareerSave(bytes.slice());
-  const s1 = box.slots()[0];
-  const s2 = box.slots()[1];
-  const h1 = N.slotHandle(box.bytes, N.careerBase(1));
-  const h1b = N.slotHandle(box.bytes, N.careerBase(2));
-  N.swapRecords({ bytes: box.bytes, base: N.careerBase(1) }, { bytes: box.bytes, base: N.careerBase(2) });
-  box.fixChecksums();
-  assert.equal(box.slots()[0].carType, s2.carType);
-  assert.equal(box.slots()[1].carType, s1.carType);
-  assert.equal(N.slotHandle(box.bytes, N.careerBase(1)), h1);
-  assert.equal(N.slotHandle(box.bytes, N.careerBase(2)), h1b);
-  assert.ok(Object.values(box.checksums()).every(Boolean));
-  ok('slots 1 and 2 swap cars and keep their handles');
-
   // max parts: top member of every family, all 56 purchase bits, nothing else
   const perfBox = new N.CareerSave(bytes.slice());
   const perfBase = N.careerBase(1);
@@ -317,6 +300,101 @@ async function main() {
   assert.equal(buyAfter[8], buyBefore[8], 'ninth purchase byte changed');
   assert.ok(Object.values(perfBox.checksums()).every(Boolean));
   ok(`max parts installs ${families} families and all 56 purchase bits`);
+
+  // unlock all parts: the 420 sparse bytes become FF, fitted flags stay put
+  const unlockBox = new N.CareerSave(bytes.slice());
+  const uBase = N.careerBase(1);
+  const fittedBefore = unlockBox.bytes.slice(uBase + 0x310, uBase + 0x310 + 68);
+  const rowBefore = unlockBox.bytes.slice(uBase, uBase + 0x7f2);
+  const unlockWritten = N.unlockAllAt(unlockBox.bytes, uBase);
+  assert.equal(unlockWritten, N.UNLOCK_TOTAL);
+  assert.equal(N.UNLOCK_TOTAL, 420);
+  assert.deepEqual(
+    [N.UNLOCK_SIZES.body, N.UNLOCK_SIZES.specialities, N.UNLOCK_SIZES.graphics, N.UNLOCK_SIZES.performance],
+    [220, 80, 112, 8],
+  );
+  const unlockOffsets = new Set();
+  for (const ranges of Object.values(N.UNLOCK_GROUPS)) {
+    for (const [start, end] of ranges) {
+      for (let i = start; i <= end; i++) {
+        unlockOffsets.add(i);
+        assert.equal(unlockBox.bytes[uBase + i], 0xff, `unlock byte +0x${i.toString(16)} not FF`);
+      }
+    }
+  }
+  assert.deepEqual(unlockBox.bytes.slice(uBase + 0x310, uBase + 0x310 + 68), fittedBefore, 'unlock changed fitted flags');
+  for (let i = 0; i < 0x7f2; i++) {
+    if (unlockBox.bytes[uBase + i] === rowBefore[i]) continue;
+    assert.ok(unlockOffsets.has(i), `unlock changed +0x${i.toString(16)}, outside the unlock table`);
+  }
+  unlockBox.fixChecksums();
+  assert.ok(Object.values(unlockBox.checksums()).every(Boolean));
+  const summary = N.readUnlockAt(unlockBox.bytes, uBase);
+  assert.equal(summary.total, 420);
+  assert.equal(summary.body, 220);
+  assert.equal(summary.performance, 8);
+  ok('unlock all writes only the 420 unlock bytes and marks every part owned');
+
+  // body-only unlock and one unique toggle at a time
+  const bodyBox = new N.CareerSave(bytes.slice());
+  const bodyWritten = N.unlockCategoryAt(bodyBox.bytes, uBase, 'body');
+  assert.equal(bodyWritten, 220);
+  assert.equal(N.readUnlockAt(bodyBox.bytes, uBase).graphics, 0);
+  const uniquesBefore = N.readUniquesAt(bodyBox.bytes, uBase);
+  assert.equal(uniquesBefore.length, 9);
+  N.setUniqueAt(bodyBox.bytes, uBase, 3, !uniquesBefore[3]);
+  assert.equal(N.readUniqueAt(bodyBox.bytes, uBase, 3), !uniquesBefore[3]);
+  assert.equal(N.readUniqueAt(bodyBox.bytes, uBase, 4), uniquesBefore[4]);
+  N.setUniqueAt(bodyBox.bytes, uBase, 3, uniquesBefore[3]);
+  assert.equal(N.readUniqueAt(bodyBox.bytes, uBase, 3), uniquesBefore[3]);
+  bodyBox.fixChecksums();
+  assert.ok(Object.values(bodyBox.checksums()).every(Boolean));
+  ok('body-kit unlock is category-scoped and each unique flag toggles on its own');
+
+  // extreme package: every active performance flag, purchase bits and uniques
+  const extreme = new N.CareerSave(bytes.slice());
+  const eBase = N.careerBase(3);
+  const aeroBefore = extreme.bytes.slice(eBase + 0x310 + 56, eBase + 0x310 + 68);
+  const familiesEquipped = N.equipExtremeAt(extreme.bytes, eBase);
+  assert.equal(familiesEquipped, 54);
+  assert.equal(N.readUniquesAt(extreme.bytes, eBase).filter(Boolean).length, 9);
+  for (let i = 0; i < 56; i++) {
+    assert.equal(extreme.bytes[eBase + 0x310 + i], [33, 34].includes(i) ? 0 : 1, `performance flag ${i}`);
+  }
+  assert.deepEqual(
+    extreme.bytes.slice(eBase + 0x310 + 56, eBase + 0x310 + 68),
+    aeroBefore,
+    'extreme changed the visual-derived aero flags',
+  );
+  for (let i = 0; i < 56; i++) {
+    assert.ok(extreme.bytes[eBase + 0x586 + (i >> 3)] & (1 << (i & 7)), `purchase bit ${i} missing`);
+  }
+  extreme.fixChecksums();
+  assert.ok(Object.values(extreme.checksums()).every(Boolean));
+  ok('equip extreme installs 54 active performance flags, 56 purchase bits and nine uniques');
+
+  // widebody: slot 6, the six door/panel/sill slots, four decals and aero flags
+  const wide = new N.CareerSave(bytes.slice());
+  const wBase = N.careerBase(3);
+  const kit = {
+    hash: 0x2ceb12af,
+    doors: [0x1111, 0x2222, 0x3333, 0x4444, 0x5555, 0x6666],
+    decals: [0x7777, 0x8888, 0x9999, 0xaaaa],
+  };
+  N.equipWidebodyAt(wide.bytes, wBase, kit);
+  assert.equal(N.readVisualHashAt(wide.bytes, wBase, 6), 0x2ceb12af);
+  [17, 18, 19, 20, 21, 22].forEach((slot, i) => {
+    assert.equal(N.readVisualHashAt(wide.bytes, wBase, slot), kit.doors[i]);
+  });
+  [59, 60, 61, 62].forEach((slot, i) => {
+    assert.equal(N.readVisualHashAt(wide.bytes, wBase, slot), kit.decals[i]);
+  });
+  for (let i = 56; i < 68; i++) {
+    assert.equal(wide.bytes[wBase + 0x310 + i], [58, 61, 64, 67].includes(i) ? 1 : 0, `aero flag ${i}`);
+  }
+  wide.fixChecksums();
+  assert.ok(Object.values(wide.checksums()).every(Boolean));
+  ok('widebody equips slot 6, six door/panel slots, four decals and aero flags');
 
   // bare profile path
   const rawBytes = new Uint8Array(fs.readFileSync(rawPath));  const rawSave = new N.CareerSave(rawBytes);

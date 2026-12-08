@@ -1,163 +1,171 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
 
-    <title>nfsu2save · visitor@elmaleek:~$</title>
-    <meta name="description" content="Edit NFSU2 career save money, driver, stage and every car's 41-byte tuning setups in the browser. Reads the save file itself or an nfsu2-web backup zip." />
+    <title>NgawiGarageTuningHouse — NFSU2 save bench</title>
+    <meta name="description" content="NgawiGarageTuningHouse: edit NFSU2 career saves, tuning setups, unique performance categories and part unlocks. Reads a bare profile or an nfsu2-web backup zip. Everything stays on this machine." />
 
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
   </head>
 
   <body>
-    <div class="terminal">
-      <div class="titlebar">
-        <span class="dot red"></span>
-        <span class="dot yellow"></span>
-        <span class="dot green"></span>
-        <span class="titlebar__title">visitor@elmaleek:~$ nfsu2save</span>
-      </div>
+    <div class="bench">
+      <header class="bench__header">
+        <a class="brand" href="./" aria-label="NgawiGarageTuningHouse home">
+          <span class="brand__badge" aria-hidden="true">NG</span>
+          <span class="brand__type">
+            <span class="brand__name">NgawiGarage</span>
+            <span class="brand__sub">Tuning House</span>
+          </span>
+        </a>
 
-      <nav class="nav">
-        <div class="nav__links">
-          <a href="#" class="is-active" id="nav-editor">~/editor</a>
-          <a href="#" id="nav-tuning">~/tuning</a>
-        </div>
-      </nav>
+        <span class="grille" aria-hidden="true"></span>
 
-      <main class="page">
-        <header class="head">
-          <p class="head__line"><span class="prompt">visitor@elmaleek:~$</span> nfsu2save --interactive</p>
-          <h1 class="head__title">Underground 2 save editor</h1>
-          <p class="head__sub">
-            Drop one career save or a whole backup zip, edit money, driver name and career stage in the editor,
-            then open tuning to read and rewrite every car's five 41-byte dyno setups. The container checksums are
-            rewritten the way the game expects. Everything runs inside this tab — no upload, no server, no save
-            ever leaves the machine.
-          </p>
-        </header>
+        <button class="theme-toggle" id="theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Dark workspace">
+          <span class="theme-toggle__track"><span class="theme-toggle__knob"></span></span>
+          <span class="theme-toggle__label" id="theme-label">Light</span>
+        </button>
+      </header>
 
-        <div class="drop" id="drop" tabindex="0" role="button" aria-label="choose a save file or backup zip">
-          <span class="drop__glyph">[+]</span>
-          <span class="drop__text" id="drop-text">drop a career profile or a backup .zip here</span>
-          <span class="drop__hint" id="drop-hint">or click to browse · save file / nfsu2-web backup</span>
+      <main class="bench__main">
+        <section class="loader" id="drop" tabindex="0" role="button" aria-label="Load a save file or backup zip">
+          <span class="loader__slot" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h40v24H12z" opacity=".45"/>
+              <path d="M22 20v-6h20v6"/>
+              <path d="M32 28v14M25 35l7 7 7-7"/>
+            </svg>
+          </span>
+          <span class="loader__text" id="drop-text">Load a career profile or a full backup</span>
+          <span class="loader__hint" id="drop-hint">Click to browse — profile or .zip</span>
           <input type="file" id="file" accept=".zip,application/zip" hidden />
+        </section>
+
+        <div class="dashboard">
+          <section class="panel panel--profile" id="editor" hidden>
+            <header class="panel__head">
+              <span class="panel__kicker">Session</span>
+              <h2 class="panel__title">Profile</h2>
+              <span class="panel__meta">Credits · Driver · Stage</span>
+            </header>
+
+            <div class="panel__body">
+              <div class="control">
+                <label class="control__label" for="money">Credits</label>
+                <div class="lcd lcd--wide">
+                  <span class="lcd__mark" aria-hidden="true">$</span>
+                  <input class="lcd__input" id="money" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" />
+                </div>
+                <button class="btn btn--primary" id="apply-money" type="button">Apply</button>
+              </div>
+
+              <div class="presets" id="presets" aria-label="Credit presets">
+                <button class="chip" type="button" data-money="1000000">1M</button>
+                <button class="chip" type="button" data-money="10000000">10M</button>
+                <button class="chip" type="button" data-money="99000000">99M</button>
+                <button class="chip chip--hot" type="button" data-money="max">Max</button>
+              </div>
+
+              <div class="control">
+                <label class="control__label" for="name">Driver</label>
+                <div class="lcd lcd--wide">
+                  <span class="lcd__mark" aria-hidden="true">ID</span>
+                  <input class="lcd__input" id="name" type="text" maxlength="31" spellcheck="false" autocomplete="off" />
+                </div>
+                <button class="btn" id="apply-name" type="button">Rename</button>
+              </div>
+
+              <div class="control control--stage">
+                <span class="control__label">Stage</span>
+                <div class="stage-row">
+                  <div class="stage-console">
+                    <div class="stage-screen">
+                      <span class="stage-screen__label">Stage</span>
+                      <output class="stage-screen__num" id="stage-value" for="stage">06</output>
+                      <span class="stage-screen__name" id="stage-name">Post-Career</span>
+                    </div>
+                    <div class="stage-steps">
+                      <button class="step" id="stage-up" type="button" aria-label="Increase stage">▲</button>
+                      <button class="step" id="stage-down" type="button" aria-label="Decrease stage">▼</button>
+                    </div>
+                  </div>
+                  <span class="control__note">0 intro · 1–5 career · 6 post-career</span>
+                  <button class="btn" id="apply-stage" type="button">Set</button>
+                </div>
+                <input id="stage" type="range" min="0" max="6" step="1" value="0" hidden />
+              </div>
+
+              <label class="switch">
+                <input type="checkbox" id="clear-roam" />
+                <span class="switch__track" aria-hidden="true"><span class="switch__knob"></span></span>
+                <span class="switch__copy">
+                  <span class="switch__label">Clear roam overrides</span>
+                  <span class="switch__note">settings.ini · block · cars · collide · friends</span>
+                </span>
+              </label>
+
+              <div class="actions">
+                <button class="btn btn--primary" id="download" type="button">Export</button>
+                <button class="btn" id="revert" type="button">Revert</button>
+                <button class="btn btn--ghost" id="reset" type="button">Clear</button>
+                <span class="pending" id="pending"></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel panel--garage" id="report" hidden>
+            <header class="panel__head">
+              <div class="panel__heading">
+                <span class="panel__kicker">Garage</span>
+                <h2 class="panel__title" id="report-title"></h2>
+              </div>
+              <span class="panel__meta" id="report-meta"></span>
+            </header>
+
+            <div class="panel__body">
+              <div class="spec-grid" id="kv-body"></div>
+
+              <div class="garage__bar">
+                <h3 class="garage__heading" id="cars-head">Cars</h3>
+                <span class="garage__hint">Select a car to open its tune bench</span>
+              </div>
+
+              <div class="car-list" id="cars-body"></div>
+            </div>
+          </section>
         </div>
 
-        <section class="box" id="report" hidden>
-          <div class="box__head">
-            <span class="box__title" id="report-title"></span>
-            <span class="box__meta" id="report-meta"></span>
-          </div>
-
-          <div class="table-wrap">
-            <table class="kv">
-              <tbody id="kv-body"></tbody>
-            </table>
-          </div>
-
-          <div class="box__sub" id="cars-head">cars</div>
-
-          <div class="table-wrap table-wrap--cars">
-            <table class="kv kv--cars">
-              <thead>
-                <tr>
-                  <th>slot</th>
-                  <th>car</th>
-                  <th>type</th>
-                  <th>key</th>
-                  <th>state</th>
-                </tr>
-              </thead>
-              <tbody id="cars-body"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="box" id="editor" hidden>
-          <div class="box__head">
-            <span class="box__title">edit</span>
-            <span class="box__meta">money · driver · stage</span>
-          </div>
-
-          <div class="box__body">
-            <div class="row">
-              <label class="row__key" for="money">money</label>
-              <span class="row__prompt">&gt;</span>
-              <input class="row__input" id="money" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" />
-              <button class="btn btn--primary" id="apply-money">apply</button>
+        <section class="panel panel--tuning" id="tuning" hidden>
+          <header class="panel__head">
+            <div class="panel__heading">
+              <span class="panel__kicker">Console</span>
+              <h2 class="panel__title">Tuning Bench</h2>
             </div>
-
-            <div class="presets" id="presets">
-              <button class="btn" data-money="1000000">1M</button>
-              <button class="btn" data-money="10000000">10M</button>
-              <button class="btn" data-money="99000000">99M</button>
-              <button class="btn" data-money="max">MAX</button>
+            <div class="panel__tools">
+              <span class="panel__meta">5 events · 41 bytes · 100 = stock</span>
+              <button class="btn btn--compact" id="back-to-garage" type="button">Back to Garage</button>
             </div>
-
-            <div class="row">
-              <label class="row__key" for="name">driver</label>
-              <span class="row__prompt">&gt;</span>
-              <input class="row__input" id="name" type="text" maxlength="31" spellcheck="false" autocomplete="off" />
-              <button class="btn btn--primary" id="apply-name">rename</button>
-            </div>
-
-            <div class="row">
-              <label class="row__key" for="stage">stage</label>
-              <span class="row__prompt">&gt;</span>
-              <input class="row__input row__input--short" id="stage" type="text" inputmode="numeric" maxlength="1" spellcheck="false" autocomplete="off" />
-              <span class="dim row__note">0 intro · 1-5 career · 6 post-career</span>
-              <button class="btn btn--primary" id="apply-stage">set</button>
-            </div>
-
-            <hr class="sep" />
-
-            <label class="check">
-              <input type="checkbox" id="clear-roam" />
-              <span>clear roam overrides in settings.ini</span>
-              <span class="dim check__note">roam_block · roam_max_cars · roam_collide · roam_friends</span>
-            </label>
-
-            <div class="actions">
-              <button class="btn btn--primary" id="download">download</button>
-              <button class="btn" id="revert">revert</button>
-              <button class="btn" id="reset">unload</button>
-              <span class="dim" id="pending"></span>
-            </div>
-          </div>
-        </section>
-
-        <section class="box" id="tuning" hidden>
-          <div class="box__head">
-            <span class="box__title">tuning</span>
-            <span class="box__meta">5 events · 41 bytes each · 100 = stock</span>
-          </div>
-          <div class="box__body" id="tuning-body"></div>
+          </header>
+          <div class="panel__body" id="tuning-body"></div>
         </section>
       </main>
 
-      <footer class="footer">
-        <div class="footer__inner">
-          <span class="footer__left">
-            <span class="footer__item footer__branch">⎇ nfsu2</span>
-            <span class="footer__item" id="status-file">no file</span>
-            <span class="footer__item" id="status-crc">crc ·</span>
-          </span>
-          <span class="footer__right">
-            <span class="footer__item footer__ok">●</span>
-            <span class="footer__item">local only</span>
-            <span class="footer__item">no upload</span>
-            <span class="footer__item">vanilla js</span>
-          </span>
+      <footer class="bench__footer">
+        <div class="status">
+          <span class="status__item" id="status-file">No file loaded</span>
+          <span class="status__item" id="status-crc">CRC —</span>
         </div>
+        <span class="badge">Local Only · No Upload</span>
       </footer>
     </div>
 
     <div class="toasts" id="toasts" aria-live="polite"></div>
 
     <script src="core.js"></script>
+    <script src="widebody.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

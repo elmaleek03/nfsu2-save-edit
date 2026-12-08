@@ -45,6 +45,11 @@ const NFSU2 = (() => {
   const NAME_MAX = 31;
   const SLOT_BASE = 0x5870;
   const SLOT_STRIDE = 0x7f2;
+  /* A car record is a 2,034-byte slot: the 8 bytes before `base` hold the
+     CAREER_SLOT handle, so only the 2,026-byte payload starts at `base`. The
+     bounds checks use the payload length; the last GARAGE.DAT slot ends exactly
+     at the file end, eight bytes before `base + SLOT_STRIDE`. */
+  const RECORD_PAYLOAD = SLOT_STRIDE - 8;
   const SLOT_COUNT = 5;
   const STAGE_BASE = 0x9962;
   const STAGE_STRIDE = 0x101;
@@ -112,7 +117,7 @@ const NFSU2 = (() => {
   }
 
   function readTuneAt(bytes, base) {
-    if (base + SLOT_STRIDE > bytes.length) return null;
+    if (base + RECORD_PAYLOAD > bytes.length) return null;
     const setups = [];
     for (let s = 0; s < SETUP_COUNT; s++) {
       const off = base + TUNING_OFF + s * SETUP_SIZE;
@@ -136,7 +141,7 @@ const NFSU2 = (() => {
   /** The raw 41 bytes of one event setup, or null when the record is outside the file. */
   function readSetupAt(bytes, base, index) {
     if (!(index >= 0 && index < SETUP_COUNT)) throw new SaveError('setup index must be 0..4');
-    if (base + SLOT_STRIDE > bytes.length) return null;
+    if (base + RECORD_PAYLOAD > bytes.length) return null;
     const off = base + TUNING_OFF + index * SETUP_SIZE;
     return bytes.slice(off, off + SETUP_SIZE);
   }
@@ -145,19 +150,19 @@ const NFSU2 = (() => {
   function writeSetupAt(bytes, base, index, setup) {
     if (!(index >= 0 && index < SETUP_COUNT)) throw new SaveError('setup index must be 0..4');
     if (!setup || setup.length !== SETUP_SIZE) throw new SaveError(`setup must be ${SETUP_SIZE} bytes`);
-    if (base + SLOT_STRIDE > bytes.length) throw new SaveError('car record is outside this file');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
     bytes.set(setup, base + TUNING_OFF + index * SETUP_SIZE);
   }
 
   function writeTuneAt(bytes, base, block) {
     if (block.length !== SETUP_COUNT * SETUP_SIZE) throw new SaveError('tuning block must be 205 bytes');
-    if (base + SLOT_STRIDE > bytes.length) throw new SaveError('car record is outside this file');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
     bytes.set(block, base + TUNING_OFF);
   }
 
   /* Only the 18 curve bytes of each setup move; the other 23 are scalars. */
   function fillCurvesAt(bytes, base, value) {
-    if (base + SLOT_STRIDE > bytes.length) throw new SaveError('car record is outside this file');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
     for (let s = 0; s < SETUP_COUNT; s++) {
       const off = base + TUNING_OFF + s * SETUP_SIZE;
       for (let i = CURVE_POINTS - 1; i >= 0; i--) {
@@ -168,7 +173,7 @@ const NFSU2 = (() => {
   }
 
   function fillRampAt(bytes, base) {
-    if (base + SLOT_STRIDE > bytes.length) throw new SaveError('car record is outside this file');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
     const step = (MAX_TUNE_BYTE - NEUTRAL_BYTE) / (CURVE_POINTS - 1);
     for (let s = 0; s < SETUP_COUNT; s++) {
       const off = base + TUNING_OFF + s * SETUP_SIZE;
@@ -181,50 +186,20 @@ const NFSU2 = (() => {
   }
 
   function setUniquesAt(bytes, base, on) {
-    if (base + SLOT_STRIDE > bytes.length) throw new SaveError('car record is outside this file');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
     const v = viewOf(bytes);
     for (let i = 0; i < 9; i++) v.setUint32(base + 0x2e8 + i * 4, on ? 1 : 0, true);
   }
 
   function writeUniquesAt(bytes, base, values) {
-    if (base + SLOT_STRIDE > bytes.length) throw new SaveError('car record is outside this file');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
     const v = viewOf(bytes);
     for (let i = 0; i < 9; i++) v.setUint32(base + 0x2e8 + i * 4, values[i] >>> 0, true);
-  }
-
-  /* Exchanges two car records' payloads, in one file or across the career save
-     and GARAGE.DAT. `base` is the payload start, so copying [base, base+2026)
-     leaves each record's first eight bytes (its CAREER_SLOT_n handle) alone. */
-  function swapRecords(a, b) {
-    const length = SLOT_STRIDE - SLOT_PAYLOAD;
-    const fromA = a.bytes.slice(a.base, a.base + length);
-    const fromB = b.bytes.slice(b.base, b.base + length);
-    a.bytes.set(fromB, a.base);
-    b.bytes.set(fromA, b.base);
   }
 
   /** Slot handle stored at record +4 (also the "career car" pointer in GARAGE.DAT). */
   function slotHandle(bytes, base) {
     return viewOf(bytes).getUint32(base - 4, true);
-  }
-
-  /* GARAGE.DAT's header points at the slots holding the career car, the quick
-     race car and the stand-in. When a swap moves a car, those pointers follow it
-     so the same car stays active. */
-  function retargetGarageHandles(garageBytes, aHandle, bHandle) {
-    const v = viewOf(garageBytes);
-    let moved = 0;
-    for (const offset of [16, 20, 24]) {
-      const value = v.getUint32(offset, true);
-      if (value === aHandle) {
-        v.setUint32(offset, bHandle, true);
-        moved += 1;
-      } else if (value === bHandle) {
-        v.setUint32(offset, aHandle, true);
-        moved += 1;
-      }
-    }
-    return moved;
   }
 
   /* ---------- performance parts ----------
@@ -236,6 +211,8 @@ const NFSU2 = (() => {
      performance IDs as bought; the ninth byte (visual) is left alone. */
   const PERF_OFF = 0x310;
   const PERF_PURCHASE_OFF = 0x586;
+  const VISUAL_OFF = 0x18;
+  const VISUAL_COUNT = 170;
   const PERF_COUNT = 68;
   const PERF_PERF_IDS = 56;
 
@@ -253,7 +230,7 @@ const NFSU2 = (() => {
   ];
 
   function readPerformanceAt(bytes, base) {
-    if (base + SLOT_STRIDE > bytes.length) return null;
+    if (base + RECORD_PAYLOAD > bytes.length) return null;
     let set = 0;
     for (let i = 0; i < PERF_COUNT; i++) if (bytes[base + PERF_OFF + i]) set += 1;
     let bought = 0;
@@ -265,7 +242,7 @@ const NFSU2 = (() => {
 
   /** Installs the top member of every performance family and marks all 56 as bought. */
   function maxPerformanceAt(bytes, base) {
-    if (base + SLOT_STRIDE > bytes.length) throw new SaveError('car record is outside this file');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
     for (const [on, offs] of PERF_PLAN) {
       bytes[base + PERF_OFF + on] = 1;
       for (const off of offs) bytes[base + PERF_OFF + off] = 0;
@@ -276,7 +253,188 @@ const NFSU2 = (() => {
     return PERF_PLAN.length;
   }
 
-  function readDetailAt(bytes, base) {    if (base + SLOT_STRIDE > bytes.length) return null;
+  /* Installed-flag categories, used for the garage stat summary. Ranges are
+     indices into the 68 bytes at +0x310, matching the game's part table. */
+  const PERF_CATEGORIES = [
+    { key: 'weight', label: 'Weight Reduction', range: [0, 5] },
+    { key: 'transmission', label: 'Transmission', range: [6, 11] },
+    { key: 'nitrous', label: 'Nitrous', range: [12, 14] },
+    { key: 'engine', label: 'Engine', range: [15, 25] },
+    { key: 'turbo', label: 'Turbo', range: [26, 28] },
+    { key: 'suspension', label: 'Suspension', range: [29, 37] },
+    { key: 'brakes', label: 'Brakes', range: [38, 44] },
+    { key: 'ecu', label: 'ECU', range: [45, 52] },
+    { key: 'tires', label: 'Tires', range: [53, 55] },
+    { key: 'aero', label: 'Aero & Body', range: [56, 67] },
+  ];
+
+  function readPerformanceCategoriesAt(bytes, base) {
+    if (base + RECORD_PAYLOAD > bytes.length) return null;
+    const out = {};
+    for (const category of PERF_CATEGORIES) {
+      const [start, end] = category.range;
+      let set = 0;
+      for (let i = start; i <= end; i++) if (bytes[base + PERF_OFF + i]) set += 1;
+      const total = end - start + 1;
+      out[category.key] = { set, total, level: total ? set / total : 0 };
+    }
+    return out;
+  }
+
+  /* ---------- part unlocks (bought, not fitted) ----------
+     NFSU2-ProfileCreator's "unlock all parts" writes 0xFF into 420 sparse
+     bytes per car slot, split into four categories. A 0xFF byte marks the
+     corresponding part(s) as owned, so they appear in the garage/shop without
+     the career having to buy them. This is what makes a part usable in the
+     garage; the 68 bytes at +0x310 only say what is currently fitted.       */
+  const UNLOCK_GROUPS = {
+    body: [
+      [0x462, 0x475], [0x47e, 0x485], [0x59a, 0x5fd],
+      [0x61e, 0x64d], [0x696, 0x6b1], [0x6b6, 0x6bd], [0x6c2, 0x6c9],
+    ],
+    specialities: [
+      [0x486, 0x495], [0x49a, 0x49d], [0x4a2, 0x4ad],
+      [0x4b6, 0x4bd], [0x5fe, 0x61d], [0x7da, 0x7e1],
+    ],
+    graphics: [[0x4ce, 0x53d]],
+    performance: [[0x586, 0x58d]],
+  };
+  const UNLOCK_GROUP_NAMES = Object.keys(UNLOCK_GROUPS);
+  const UNLOCK_SIZES = Object.fromEntries(UNLOCK_GROUP_NAMES.map((key) => [
+    key, UNLOCK_GROUPS[key].reduce((n, [s, e]) => n + (e - s + 1), 0),
+  ]));
+  const UNLOCK_TOTAL = UNLOCK_GROUP_NAMES.reduce((n, key) => n + UNLOCK_SIZES[key], 0);
+
+  const unlockRanges = (group) => {
+    const ranges = UNLOCK_GROUPS[group];
+    if (!ranges) throw new SaveError(`unknown unlock group "${group}"`);
+    return ranges;
+  };
+
+  /** Marks one unlock category (body, specialities, graphics, performance) as bought. */
+  function unlockCategoryAt(bytes, base, group) {
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
+    let written = 0;
+    for (const [start, end] of unlockRanges(group)) {
+      bytes.fill(0xff, base + start, base + end + 1);
+      written += end - start + 1;
+    }
+    return written;
+  }
+
+  /** Marks every part on this car as bought: all 420 unlock bytes to 0xFF. */
+  function unlockAllAt(bytes, base) {
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
+    let written = 0;
+    for (const key of UNLOCK_GROUP_NAMES) written += unlockCategoryAt(bytes, base, key);
+    return written;
+  }
+
+  /** How many of each category's unlock bytes are already 0xFF. */
+  function readUnlockAt(bytes, base) {
+    if (base + RECORD_PAYLOAD > bytes.length) return null;
+    const out = { total: 0, size: UNLOCK_TOTAL, ...Object.fromEntries(UNLOCK_GROUP_NAMES.map((k) => [k, 0])) };
+    for (const key of UNLOCK_GROUP_NAMES) {
+      let set = 0;
+      for (const [start, end] of UNLOCK_GROUPS[key]) {
+        for (let i = start; i <= end; i++) if (bytes[base + i] === 0xff) set += 1;
+      }
+      out[key] = set;
+      out.total += set;
+    }
+    return out;
+  }
+
+  /* The nine outrun-unique performance categories are one uint32 dword each at
+     +0x2E8, separate from the ordinary performance flags and the unlock table.
+     Each can be toggled on its own, like the reference editor's unique panel. */
+  const UNIQUE_PERF_PARTS = [
+    { index: 0, key: 'weight', label: 'weight reduction' },
+    { index: 1, key: 'transmission', label: 'transmission' },
+    { index: 2, key: 'nitrous', label: 'nitrous' },
+    { index: 3, key: 'engine', label: 'engine' },
+    { index: 4, key: 'turbo', label: 'turbo' },
+    { index: 5, key: 'suspension', label: 'suspension' },
+    { index: 6, key: 'brakes', label: 'brakes' },
+    { index: 7, key: 'ecu', label: 'ecu' },
+    { index: 8, key: 'tires', label: 'tires' },
+  ];
+
+  function readUniqueAt(bytes, base, index) {
+    if (!(index >= 0 && index < UNIQUE_PERF_PARTS.length)) throw new SaveError('unique index must be 0..8');
+    if (base + RECORD_PAYLOAD > bytes.length) return 0;
+    return viewOf(bytes).getUint32(base + 0x2e8 + index * 4, true) !== 0;
+  }
+
+  function readUniquesAt(bytes, base) {
+    const out = [];
+    for (let i = 0; i < UNIQUE_PERF_PARTS.length; i++) out.push(readUniqueAt(bytes, base, i));
+    return out;
+  }
+
+  function setUniqueAt(bytes, base, index, on) {
+    if (!(index >= 0 && index < UNIQUE_PERF_PARTS.length)) throw new SaveError('unique index must be 0..8');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
+    viewOf(bytes).setUint32(base + 0x2e8 + index * 4, on ? 1 : 0, true);
+  }
+
+  /** One installed visual-part hash from the 170 dwords at +0x18. */
+  function readVisualHashAt(bytes, base, slot) {
+    if (!(slot >= 0 && slot < VISUAL_COUNT)) throw new SaveError(`visual slot must be 0..${VISUAL_COUNT - 1}`);
+    if (base + RECORD_PAYLOAD > bytes.length) return 0;
+    return viewOf(bytes).getUint32(base + VISUAL_OFF + slot * 4, true);
+  }
+
+  /* Equips a widebody kit: visual slot 6 plus the six door/panel/sill slots and
+     the four widebody decals. The game's widebody branch also forces the
+     front bumper, rear bumper, sideskirt and spoiler flags to level 3, so those
+     four aero bytes are set while the rest of 56-67 are cleared. */
+  function equipWidebodyAt(bytes, base, kit) {
+    if (!kit || !kit.hash) throw new SaveError('widebody kit is missing');
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
+    const v = viewOf(bytes);
+    const setVisual = (slot, hash) => v.setUint32(base + VISUAL_OFF + slot * 4, (hash || 0) >>> 0, true);
+    setVisual(6, kit.hash);
+    [17, 18, 19, 20, 21, 22].forEach((slot, i) => setVisual(slot, kit.doors && kit.doors[i]));
+    [59, 60, 61, 62].forEach((slot, i) => setVisual(slot, kit.decals && kit.decals[i]));
+    for (let i = 56; i < 68; i++) bytes[base + PERF_OFF + i] = 0;
+    bytes[base + PERF_OFF + 58] = 1;
+    bytes[base + PERF_OFF + 61] = 1;
+    bytes[base + PERF_OFF + 64] = 1;
+    bytes[base + PERF_OFF + 67] = 1;
+    return kit;
+  }
+
+  /** Top performance package plus all nine unique dwords. */
+  function equipExtremeAt(bytes, base) {
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
+    const families = maxOutAt(bytes, base);
+    return families;
+  }
+
+  /* The reference editor's MAX OUT: set every active performance flag, including
+     mutually exclusive levels, and the nine unique dwords. IDs 33/34 are absent
+     from the examined item table, and 56-67 are visual-derived aero flags. */
+  function maxOutAt(bytes, base) {
+    if (base + RECORD_PAYLOAD > bytes.length) throw new SaveError('car record is outside this file');
+    const absent = new Set([33, 34]);
+    let active = 0;
+    for (let i = 0; i < PERF_PERF_IDS; i++) {
+      if (absent.has(i)) {
+        bytes[base + PERF_OFF + i] = 0;
+        continue;
+      }
+      bytes[base + PERF_OFF + i] = 1;
+      active += 1;
+    }
+    for (let i = 0; i < PERF_PERF_IDS; i++) {
+      bytes[base + PERF_PURCHASE_OFF + (i >> 3)] |= 1 << (i & 7);
+    }
+    setUniquesAt(bytes, base, true);
+    return active;
+  }
+
+  function readDetailAt(bytes, base) {    if (base + RECORD_PAYLOAD > bytes.length) return null;
     const v = viewOf(bytes);
     let parts = 0;
     for (let i = 0; i < 170; i++) if (v.getUint32(base + 0x18 + i * 4, true) !== 0) parts += 1;
@@ -311,6 +469,15 @@ const NFSU2 = (() => {
     'coal harbor west',
     'coal harbor east',
     'post-career (all barriers open)',
+  ];
+  const STAGE_SHORT = [
+    'Intro',
+    'City Core',
+    'Beacon Hill',
+    'Jackson Heights',
+    'Coal Harbor W',
+    'Coal Harbor E',
+    'Post-Career',
   ];
 
   class SaveError extends Error {}
@@ -465,7 +632,7 @@ const NFSU2 = (() => {
     'HATCHBACK', 'HATCHBACK02', 'HUMMER', 'IF', 'IMPALA', 'IMPREZA', 'IMPREZAWRX', 'INFIFX45',
     'INTEGRA', 'IS300', 'LANCER', 'LANCEREVO4', 'LANCEREVO8', 'LEONCP', 'LFA', 'LOCK', 'M3GTR',
     'MERC560SE', 'MIATA', 'MINIVAN', 'MR2AW1', 'MRS', 'MUSTANGGT', 'NAVIGATOR', 'NEONC', 'NSX',
-    'NSX91', 'PANELVAN', 'PARCELVAN', 'PEUGOT', 'PEUGOT106', 'PICKUP', 'R33', 'RSX', 'RX7', 'RX8',
+    'NSX91', 'PANELVAN', 'PARCELVAN', 'PEUGOT', 'PEUGOT106', 'PICKUP', 'R5TURBO', 'R33', 'RSX', 'RX7', 'RX8',
     'S2000', 'SAVANNA', 'SC300Z30', 'SENTRA', 'SILVIA', 'SKYLINE', 'SUPRA', 'SUPRAGA70', 'SUV',
     'TAXI', 'TAXI02', 'TIBURON', 'TT', 'VIPER',
   ];
@@ -496,6 +663,7 @@ const NFSU2 = (() => {
     ECLIPSE03: 'Eclipse 03',
     NSX91: 'NSX NA1',
     PICKUP: 'pickup',
+    R5TURBO: 'Renault 5 Turbo',
     '4DR_SEDAN': 'sedan',
     '4DR_SEDAN02': 'sedan 02',
   };
@@ -876,15 +1044,20 @@ const NFSU2 = (() => {
     clearRoamOverrides, ROAM_KEYS,
     moneyText, parseMoneyInput, changedRanges, hex, crcText,
     bStringHash, carName, carLabel, CAR_NAMES,
-    MAGIC, PROFILE_SIZE, MAX_MONEY, NAME_MAX, STAGE_NAMES,
+    MAGIC, PROFILE_SIZE, MAX_MONEY, NAME_MAX, STAGE_NAMES, STAGE_SHORT,
     GARAGE_FIRST_SLOT, GARAGE_RECORD,
     SETUP_NAMES, SETUP_SIZE, SETUP_COUNT, NEUTRAL_BYTE, MAX_TUNE_BYTE,
     TUNE_GROUPS, TUNE_FIELDS, TUNE_CURVES, CURVE_POINTS,
     careerBase, garageBase, readTuneAt, writeTuneAt, readSetupAt, writeSetupAt,
     fillCurvesAt, fillRampAt,
     setUniquesAt, writeUniquesAt, readDetailAt,
-    swapRecords, slotHandle, retargetGarageHandles,
+    slotHandle,
     readPerformanceAt, maxPerformanceAt, PERF_PLAN, PERF_PERF_IDS,
+    PERF_CATEGORIES, readPerformanceCategoriesAt,
+    UNLOCK_GROUPS, UNLOCK_GROUP_NAMES, UNLOCK_SIZES, UNLOCK_TOTAL,
+    unlockCategoryAt, unlockAllAt, readUnlockAt,
+    UNIQUE_PERF_PARTS, readUniqueAt, readUniquesAt, setUniqueAt,
+    VISUAL_OFF, VISUAL_COUNT, readVisualHashAt, equipWidebodyAt, equipExtremeAt, maxOutAt,
   };
 })();
 

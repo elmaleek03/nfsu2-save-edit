@@ -1,14 +1,18 @@
-# nfsu2save — browser editor
+# NgawiGarageTuningHouse — browser save bench
 
-Terminal-styled single page for NFSU2 career saves. Type a file in, get it back
-with new money or new tuning. No framework, no build step, no dependencies, no
-upload: three files plus a test harness.
+Skeuomorphic single page for NFSU2 career saves: aluminium panels, LCD
+readouts, physical switches and faders. Load a file, change money, driver,
+stage, tuning, unique categories or part unlocks, then export it. No framework,
+no build step, no dependencies, no upload: a handful of static files plus a
+test harness.
 
 ```
-index.html   window + editor markup
-styles.css   Catppuccin Mocha, same windowized terminal as elmaleek.me
+index.html   bench shell + panel markup
+styles.css   light aluminium / dark garage hardware theme
 core.js      format code — career profile, N2GA garage, zip read/rebuild (DOM-free)
-app.js       UI wiring — ~/editor and ~/tuning tabs
+widebody.js  widebody kit hashes for the 28 cars that support them
+app.js       UI wiring — Garage and Tuning views
+fonts/       self-hosted Chakra Petch + Michroma
 test/        node harness for core.js
 ```
 
@@ -22,9 +26,9 @@ Open `index.html` (double-click is enough) and drop either:
   nfsu2.xyz.
 
 It prints the container, checksums, driver, stage, money, garage slots and —
-for a backup — whether `GARAGE.DAT` still pairs with the profile. The top row
-has two tabs: `~/editor` for money, driver and stage, and `~/tuning` for every
-car's five event setups. Then:
+for a backup — whether `GARAGE.DAT` still pairs with the profile. The Garage
+view holds the profile controls and a grid of car cards; selecting a card opens
+that car's Tuning bench, and **Back to Garage** returns. Then:
 
 | field | offset | notes |
 | --- | --- | --- |
@@ -46,30 +50,20 @@ one 2,034-byte record per further slot: **5 records on plain nfsu2-web (slots
 empty and its payload starts 8 bytes in, so the same offsets apply as in a
 career slot (`+0x14` car type, `+0x2BC` model key, `+0x27C` used flag).
 
-The report lists them all, with the empty tail collapsed into one clickable row.
-Each row shows the car's own asset name next to the raw hash: a car type is
+The Garage view shows one card per used car with a side-view blueprint and a
+Top Speed / Acceleration / Handling summary. Empty bays collapse into a
+Show Empty Bays latch. Each card names the car's own asset: a car type is
 `bStringHash` of the name (`h = 0xFFFFFFFF`, then `h = h*33 + byte` per upper-case
-character), and the table holds the 97 `CARS\<name>` entries this build loads —
-stock cars plus the mod's add-ons. A hash outside that set shows as `unknown`
-rather than a guess.
+character), and the table holds the 98 `CARS\<name>` entries this build loads —
+stock cars plus the mod's add-ons, including the Renault 5 Turbo (`R5TURBO`).
+A hash outside that set shows as `Unknown Vehicle` rather than a guess.
 
-Click a car for its read-only detail line: what was spent on it (`+0x6BE`), how
-many of the 170 visual-part hashes are set, how many of the 68 installed-item
-bytes, how many of the 9 outrun uniques, how many of the 5 dyno setups, and its
-`CAREER_SLOT_n` handle. Those summary numbers are read-only; the actual tuning
-writes live in `~/tuning`.
+The card foot shows fitted parts, owned uniques and the fitted widebody kit;
+selecting the card opens the Tuning bench for that bay. The summary bars are
+derived from the installed part flags, the nine unique dwords and the ECU/turbo
+curves, so they move as the build changes.
 
-**Rearranging.** Each car row has an `arrange` line: pick any other slot and
-`swap`. The two 2,034-byte records trade their 2,026-byte payloads while each
-record keeps its own first eight bytes — the `CAREER_SLOT_n` handle — so slot
-numbering survives the move. Swaps work across the two files: a career slot can
-trade places with a garage slot, in which case both files are written and the
-career fingerprint re-links on download. When a swap moves the car that
-`GARAGE.DAT`'s header points at (the career / quick-race / stand-in handles at
-`+0x10`, `+0x14`, `+0x18`), those pointers follow the car so the same car stays
-active.
-
-The `progress` row counts stage completion: each stage record at `0x9962` holds
+The Progress card counts stage completion: each stage record at `0x9962` holds
 `1` at `+0xFC` once that stage is done. Verified against a fresh stage-0 save
 (all zero) and a stage-6 save (all one), so it reports 0/6 through 6/6.
 
@@ -77,26 +71,57 @@ The `progress` row counts stage completion: each stage record at `0x9962` holds
 `roam_collide` and `roam_friends` (read by the site as `NFSU2_ROAM_*`) can carry
 another session's block, car count or friend name into your profile. The
 `clear roam overrides` checkbox — on by default, remembered in this browser —
-drops those four lines on download and leaves every other key byte-identical.
+drops those four lines on export and leaves every other key byte-identical.
 
-## Performance parts
+## Buying parts
 
-The car row's `parts` line shows `40/68 set · 56/56 bought` and a `[max parts]`
-button. That button works from the game's own conflict map, not by filling the
-block: the 68 installed flags form families of mutually exclusive levels, so it
-installs the top member of each of the 36 performance families and clears the
-lower ones, then sets every one of the 56 performance bits in the purchase
-bitset at `+0x586`. Conflicts stay at zero, and the aero/body IDs 56–67 —
-derived by the executable from visual parts — are left exactly as they were.
+The tuning bench's `Parts` row shows `owned · unlocked · body` and four buttons:
+`Unlock All Parts`, `Equip Extreme`, `Body Kits` and `All Cars`. The unlock
+buttons work from the game's own unlock table, the same 420 sparse bytes
+NFSU2-ProfileCreator writes as `0xFF` (`+0x462`–`+0x7E1`, split into body 220,
+specialities 80, graphics 112 and performance 8). A `0xFF` byte means the part is
+owned.
 
-The 56 bits land in seven `ff` bytes, with the ninth (visual) byte untouched.
-This is a car-record write like tuning, so career edits re-link the garage
-fingerprint on download and garage edits just carry the modified file.
+- `Unlock All Parts` writes all 420 bytes, enables every active performance
+  flag in the 68 bytes at `+0x310` (54 flags; IDs 33/34 are absent), sets the 56
+  purchase bits and sets all nine unique dwords. The car is owned **and**
+  equipped.
+- `Equip Extreme` does the same install/uniques without rewriting ownership.
+- `Body Kits` writes only the 220 body-part unlock bytes.
+- `All Cars` owns and equips every car in use, including the top widebody kit
+  for every car that supports one.
+
+The 68 bytes at `+0x310` are the fitted bytes; `Unlock All Parts` and
+`Equip Extreme` rewrite them, `Body Kits` leaves them alone. Writes are car-record
+writes, so a career edit re-links the garage fingerprint on export and a garage
+edit just carries the modified file.
+
+The nine outrun-unique performance categories (weight reduction, transmission,
+nitrous, engine, turbo, suspension, brakes, ECU, tyres) are independent dwords at
+`+0x2E8`, and each has its own toggle on the `Unique` line. `Unlock All Parts`,
+`Equip Extreme` and `All Cars` set all nine.
+
+## Widebody kits
+
+`widebody.js` carries the four kits (Vapor, Mantis, Armageddon, Apocalypse) for
+the 28 cars that support them, generated from the mod's `GLOBALB.BUN`. The
+`Widebody` row appears on those cars and equips the selected kit by writing:
+
+- visual slot 6 (`+0x18 + 6*4`), the widebody descriptor;
+- slots 17–22, the six widebody door/panel/sill parts;
+- slots 59–62, the four widebody decals;
+- aero flags 58, 61, 64 and 67, with 56–67 cleared first, matching the game's
+  widebody branch.
+
+The select shows the currently fitted kit, so the garage card's visual hashes and
+the tuning bench stay in sync. Cars without a widebody in the catalogue do not
+show the row.
 
 ## Tuning
 
-`~/tuning` reads the same car records the report lists. Pick any car in use
-(career slot 1-5 or `GARAGE.DAT` slot 6-25), then pick one of the five event
+The Tuning bench reads the same car records the garage cards show. The car
+selector switches to any used car (career slot 1-5 or `GARAGE.DAT` slot 6-25),
+then pick one of the five event
 setups — Circuit, Drag, Drift, Street X, URL. Each setup is 41 raw bytes at
 `+0x354 + event*41`:
 
@@ -114,28 +139,28 @@ That layout and the `0..200` range come from the way
 [nfsu2perflab.com](https://nfsu2perflab.com/) reads the same career record: its
 dyno loader maps each byte through the game's tuning-load function, with `100`
 (0x64) as stock/neutral and `200` (0xC8) as the highest value the game's own
-writer emits. This editor keeps the bytes raw, so every control is a direct
-slider plus an exact number box; there is no clamping, normalisation or hidden
-unit conversion.
+writer emits. This editor keeps the bytes raw: the 23 scalar bytes are direct
+faders with exact number boxes, and the ECU and turbo maps are 9-point curve
+editors with one LCD cell per point.
 
 The raw 41-byte line above the controls is the exact data read from the save.
-`[stock setup]` writes 100 to all 41 bytes of the selected event, `[max curve]`
-and `[ramp curve]` only move the 18 curve bytes, `[copy to all events]` copies
-the selected setup into all five events, and `[all events stock]` resets every
-setup. The nine outrun-unique dwords at `+0x2E8` are the "gold" upgrades;
-`[all]` writes 1 to each, `[none]` clears them. The `[max parts]` button installs
-the top member of every performance family and sets all 56 purchase bits, as
-described above.
+`Stock Setup` writes 100 to all 41 bytes of the selected event, `Max Curve` and
+`Ramp Curve` only move the 18 curve bytes, `Copy To All Events` copies the
+selected setup into all five events, and `All Events Stock` resets every setup.
+The nine outrun-unique dwords at `+0x2E8` are the unique upgrades, shown as one
+toggle per performance category on the `Unique` line. The `Unlock All Parts`,
+`Equip Extreme`, `Body Kits` and `All Cars` buttons own and/or equip the parts,
+and the `Widebody` row equips a kit where one exists.
 
-`[save]` stores a car's whole 205-byte tuning block plus its nine uniques in
-this browser (`localStorage`), and the `apply preset` list restores it onto any
-other car — that is how you move a tuned/glitched setup from one car (or from
-another save) onto yours. Presets never leave the machine.
+`Save` stores a car's whole 205-byte tuning block plus its nine uniques in this
+browser (`localStorage`), and the `Apply Preset` list restores it onto any other
+car — that is how you move a tuned/glitched setup from one car (or from another
+save) onto yours. Presets never leave the machine.
 
 **Car writes and the garage fingerprint.** GARAGE.DAT fingerprints career bytes
 `[36, 39266)`, which covers all five career car records — so any tuning write
 invalidates the pairing. The app notices and rewrites the fingerprint inside
-`GARAGE.DAT` on download, reporting `re-links on download` until it does. The
+`GARAGE.DAT` on export, reporting `re-links on export` until it does. The
 `cars untouched` line only appears for money/driver/stage edits; a car edit says
 `car record written` instead.
 
@@ -154,11 +179,11 @@ nfsu2-web also lists profiles by folder, so the zip entries move with it:
 `NFS Underground 2/<old>/<old>` and its `GARAGE.DAT`, plus the mod's own
 `BayviewForever/endless-career/<name>/` and `carlot/<name>.txt`. Text entries are
 patched as whole words, `gamefile.bin` only where the field is NUL-terminated, and
-the download refuses a name another profile in the archive already owns. Names may
+the export refuses a name another profile in the archive already owns. Names may
 not contain `\ / : * ? " < > |` or control characters.
 
 **Garage slots 6–25** tune the same way — click a garage car and the same
-`tune`/`gold` rows appear. Those records live in `GARAGE.DAT` itself, at
+`tune`, `unique` and `parts` panels appear. Those records live in `GARAGE.DAT` itself, at
 `32 + n*2034` with the payload 8 bytes in, so the writes need no fingerprint
 work: the career save is left byte-identical and the rebuilt archive simply
 carries the edited `GARAGE.DAT` (reported as `GARAGE.DAT written`, then
@@ -170,10 +195,10 @@ fingerprinted range, and the status says so on every edit: `cars untouched ·
 garage still paired`. If a future field ever did reach the cars, that line turns
 red.
 
-Downloading a backup returns the same archive with only those bytes changed —
+Exporting a backup returns the same archive with only those bytes changed -
 the other 136 entries are sliced straight out of the original file, so a 448 MB
 backup rebuilds in about a second without ever landing in memory. Then
-Saves → **Restore** in the browser, pick the download, and choose *Keep this
+Saves → **Restore** in the browser, pick the exported zip, and choose *Keep this
 browser's*.
 
 ## Tests

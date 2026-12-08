@@ -1,8 +1,9 @@
 # Deploy
 
-Static site in a container: nginx serves four files and the app does everything
-else in the visitor's browser. There is no backend, no database, no state on the
-server — a restart loses nothing, and a save never leaves the visitor's machine.
+Static site in a container: nginx serves the app files and fonts, and the app
+does everything else in the visitor's browser. There is no backend, no database,
+no state on the server — a restart loses nothing, and a save never leaves the
+visitor's machine.
 
 ## 1. Get the files onto the VPS
 
@@ -12,8 +13,8 @@ rsync -av --exclude test --exclude _harness.html \
 ```
 
 Or `git` / `scp` — anything that lands the folder whole. The build needs
-`index.html styles.css core.js app.js favicon.svg nginx.conf Dockerfile` and,
-on the VPS, `docker-compose.yml`.
+`index.html styles.css core.js widebody.js app.js favicon.svg fonts/ nginx.conf Dockerfile`
+and, on the VPS, `docker-compose.yml`.
 
 ## 2. Start it
 
@@ -86,7 +87,7 @@ docker compose exec editor wget -qO- http://127.0.0.1:8080/healthz
 ## 7. Without Docker
 
 ```sh
-sudo mkdir -p /srv/nfsu2 && sudo cp index.html styles.css core.js app.js favicon.svg /srv/nfsu2/
+sudo mkdir -p /srv/nfsu2 && sudo cp index.html styles.css core.js widebody.js app.js favicon.svg /srv/nfsu2/ && sudo cp -r fonts /srv/nfsu2/
 python3 -m http.server 8007 --bind 127.0.0.1 --directory /srv/nfsu2
 ```
 
