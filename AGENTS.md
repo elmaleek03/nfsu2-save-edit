@@ -294,6 +294,6 @@ State of the work as of this commit:
 
 - Branch: `main`
 - Remote: `origin` → `https://github.com/elmaleek03/nfsu2-save-edit.git`
-- HEAD: `1d42606 ui: rebuild as NgawiGarageTuningHouse hardware bench`
+- HEAD: `48d155f garage: per-car blueprint art, recompiled car table, BGA bench UI`
 - `AGENTS.md`, `blueprint-prompts*.md`, `blueprint-car-asset/`, `car-art/`,
   `car-art.js`, `tools/` are new in this commit.
